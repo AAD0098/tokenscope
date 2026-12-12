@@ -59,6 +59,29 @@ def load_requests(home, only=None, since=None):
     return rows
 
 
+def load_latency_rows(home, only=None, since=None):
+    """Main-call ledger rows (success and failed) since `since`, each tagged with 'profile', 'timed' (a
+    `request_timing` row exists), 'first_chunk_at' and 'finish_reason'. A ledger without the 0.6 timing table gives
+    timed=False on every row: timing not recorded, never 0."""
+    rows = []
+    for name, d in profile_dirs(home, only):
+        try:
+            with reader(d / 'tokenscope' / 'ledger.sqlite3') as db:
+                if db is None:
+                    continue
+                where = " WHERE r.kind = 'main' AND r.started_at IS NOT NULL" + (
+                    ' AND r.started_at >= ?' if since is not None else '')
+                timed = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'request_timing'").fetchone()
+                q = ('SELECT r.*, t.event_id IS NOT NULL AS timed, t.first_chunk_at, t.finish_reason FROM requests r '
+                     'LEFT JOIN request_timing t ON t.event_id = r.event_id' if timed else
+                     'SELECT r.*, 0 AS timed, NULL AS first_chunk_at, NULL AS finish_reason FROM requests r') + where
+                rows += [dict(r, profile=name) for r in db.execute(q, (since,) if since is not None else ())]
+        except (OSError, sqlite3.Error):
+            continue
+    rows.sort(key=lambda r: r['started_at'] or 0)
+    return rows
+
+
 def ledger_start(home, only=None):
     """Epoch of the earliest ledger row (any outcome) across the profiles, or None when there is no readable ledger.
     Days before it are not covered by the ledger: report them as unknown, never as zero."""

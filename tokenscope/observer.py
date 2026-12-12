@@ -19,7 +19,7 @@ from pathlib import Path
 # Nothing from the optional cache-bust module: an error there must not stop request rows being recorded.
 from .core import (HEALTH_RESERVE, Fingerprint, FingerprintPurge, LedgerFull, add_health, admit, connect_writer,
                    insert, insert_fingerprint, maintain, max_ledger_bytes, project, purge_fingerprints,
-                   retention_window, runtime_setting, writer_transaction)
+                   retention_window, runtime_setting, sweep_timing, writer_transaction)
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +62,7 @@ class Observer:
         self._purge_queued = False
         self._purge_failures = 0
         self._purge_retry_at = 0.0
+        self._swept = True  # set False on each new writer connection; the timing sweep then runs once
         self._purged = set()  # writer thread only: key ids purged, so a fingerprint queued after its purge is dropped
         try:
             self.queue = queue.Queue(maxsize=capacity or runtime_setting('TOKENSCOPE_QUEUE_CAPACITY', 512, 1, 8192))
@@ -160,6 +161,7 @@ class Observer:
         if self._db is None:
             self.db_path = Path(self.db_path).resolve()
             self._db = connect_writer(self.db_path, max_bytes=self._max_bytes, retention_seconds=self._retention)
+            self._swept = False
         fingerprint, purge = type(row) is Fingerprint, type(row) is FingerprintPurge
         if purge:
             # A privacy delete: no disk admission (it only frees pages) and no counters in the same transaction.
@@ -250,6 +252,11 @@ class Observer:
         if self._db is None:
             return False
         wrote, self._wrote = self._wrote, False
+        if not self._swept:  # once per connection: timing rows an older release orphaned. Best effort and tried
+            self._swept = True  # once, so a failing sweep can never hold back pruning or the size cap below
+            with suppress(OSError, sqlite3.Error):
+                with writer_transaction(self._db):
+                    sweep_timing(self._db)
         try:
             return maintain(self._db, self.db_path, self._max_bytes) or wrote
         except (OSError, sqlite3.Error) as error:

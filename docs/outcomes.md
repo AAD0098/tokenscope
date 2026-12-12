@@ -72,11 +72,11 @@ Argument-parser usage errors (an unknown flag) exit 2, as for every other comman
 ## `tokenscope outcomes`: cost per verified success
 
 ```text
-tokenscope outcomes --results FILE [--results FILE ...] [--format auto|jsonl|junit|promptfoo]
+tokenscope outcomes [--results FILE ...] [--since DAYS] [--group-by model|profile|kind|label:KEY] [--format auto|jsonl|junit|promptfoo]
                     [--baseline FILE ...] [--seed 0] [--resamples 2000] [--json] [--profile P ...] [--home DIR]
 ```
 
-Ingests pass/fail from a runner you already use and joins it to the ledger. It does not run anything. Task ids must be
+Ingests pass/fail from a runner you already use (or, without `--results`, from the outcome store below) and joins it to the ledger. It does not run anything. Task ids must be
 unique; `--format auto` picks by content.
 
 | Format | Task | Join key |
@@ -114,9 +114,48 @@ It is an association, not proof: nothing else is held fixed.
 
 Exit 0 on a report, 3 on unreadable or invalid input (stderr has the reason).
 
+## Recording outcomes: `tokenscope outcome`
+
+```text
+tokenscope outcome record --id ID (--passed|--failed) [--score X] [--kind test|exit|review|user|eval]
+                          [--label KEY=VALUE ...] [--session SID | --start T --end T] [--replace] [--home DIR]
+tokenscope outcome run [--id ID] [--kind exit] [--session SID] [--label KEY=VALUE ...] [--home DIR] -- CMD [ARGS...]
+```
+
+These are the only commands that write, and only to `<hermes home>/tokenscope/outcomes.jsonl` (file created 0600 where the OS supports it; the directory is 0700 only if this command creates it, and it usually already exists from the observer). One JSON line per outcome: the JSONL task schema plus `score`, `kind`, `labels`, `recorded_at`.
+`score` is a finite number in [0, 1]; `labels` are at most 16 identifier pairs (letters, digits, `_.:/@+-`; a repeated key is rejected). Identifier-shaped values only (ids, labels, session ids); they may still contain names, e-mail addresses or paths.
+`kind=review` is a human or agent accept/reject of a change. Invalid input exits 3 with the reason on stderr; an id already in
+the store exits 2 unless `--replace` (rewrites the store through a temp file and `os.replace`, keeping mode 0600). `outcome run` also takes `--replace` and checks the id **before** launching the command. Check and write happen under an advisory lock on `outcomes.jsonl.lock` (`msvcrt.locking` / `fcntl.flock`); after ~10 s without the lock the command exits 3 with the reason. A torn last line gets a newline before the next append; the reader skips lines that are not JSON at all and counts them as `unreadable_lines`, and `--replace` drops them. Each write re-reads the store under the lock, so it costs O(store size). If the store directory path is a file, that is exit 3 (not 'already recorded'). The reader keeps the **last** line per id and reports `duplicates_ignored` (a crash or an older tool may leave duplicates). The store and `--results` files are limited to 64 MiB and deeply nested JSON is an input error (exit 3).
+
+`outcome run` runs CMD (argv list, **no shell**; CMD is resolved with `shutil.which` first; on Windows batch files (`.bat`/`.cmd`) would be parsed by cmd.exe, so they are refused with exit 3: use `outcome run -- cmd /c script.bat` explicitly), records passed = exit code 0 and the wall-clock window around
+it, and returns the command's own exit code **verbatim**: 127 if not found on PATH, including an existing file that is not executable (recorded as failed), 126 if it cannot be started, 130 on Ctrl-C (recorded as failed), 128+N when a POSIX signal N kills it. Because of that, the child's own 2 or 3 cannot be told apart from tokenscope's; tokenscope's own pre-launch errors (exit 2 id exists, 3 invalid) print `tokenscope outcome:` on stderr. The default
+id is `run-<UTC time>-<8 hex>`. A time-window join counts every ledger call that started in the window, **including unrelated
+concurrent work**; pass `--session` when you know it. If the store write fails the command's exit code is still returned and a warning is printed.
+
+`tokenscope outcomes` with no `--results` reads that store (exit 3 if missing or empty); `--since DAYS` keeps rows recorded in the
+last DAYS days (store only); a `recorded_at` more than 300 s in the future is excluded and counted in `future_recorded_at`. The store is validated strictly (an invalid line is an input error naming it). JSONL `--results` files may carry the same optional `score`/`kind`/`labels`, but an invalid value there is left unset and counted in `ignored_fields` (`score`, `kind`, `labels`, `recorded_at`), so an existing runner's file keeps working. promptfoo `score` is used when numeric and within [0, 1]; otherwise it is left unset and counted in `score_out_of_range`
+(promptfoo scores can exceed 1; they are not clamped). JUnit has no score.
+
+## Quality-adjusted benchmarks
+
+- `weighted_per_quality_point` = total weighted units of joined tasks **that have a score** / sum of their scores, with `scored_tasks`
+  and a bootstrap interval (same machinery; withheld when tasks share calls). `null` with text `undefined: no scored tasks` or
+  `undefined: scores sum to 0`. Unscored tasks are neither in the numerator nor the denominator.
+- `small_sample: true` (and a printed WARNING) when fewer than `MIN_RELIABLE_N = 30` tasks joined. A rule of thumb, not a test:
+  the numbers are still shown. Every cost ratio is printed beside its sample size.
+
+## Grouping: `--group-by model|profile|kind|label:KEY`
+
+Each group gets tasks, passed, joined / unjoined / unknown-usage counts, joined successes, pass rate with Wilson interval (over **all** the group's tasks), weighted per success and per quality
+point with intervals, and `small_sample`. A task's model (or profile) is the one carrying the largest share of its known weighted
+units; below a 0.8 share the task goes to `mixed`. For model/profile, tasks with no call joined go to `unjoined` and tasks joined only to calls with unknown usage go to `unknown usage` (counted, no cost).
+For kind and label every task is grouped by its kind/label whether joined or not: pass rate covers all of them, cost metrics only the joined ones (each beside its n). A missing kind is `unspecified`, a missing label `(none)`. A call whose model is not recorded counts as model `unknown`. Unknown usage is never
+summed as 0. **Cost per accepted change** = `--group-by kind`, the `review` group (its weighted per success, over its joined tasks; read it with the group's joined/unjoined counts).
+
 ## Limitations
 
 - Weighted units are a proxy; no price, discount or savings figure is derived.
 - Intervals describe your sample of tasks, not the runner or model in general; small samples give wide intervals.
-- Time-window joins can mix in unrelated work running in the same window; prefer session ids.
+- Time-window joins can mix in unrelated work running in the same window (including from `outcome run`); prefer session ids.
+- Scores are as recorded; tokenscope does not judge them. Groups are small: read each group's sample size first. Model/profile grouping is by dominant share, so mixed tasks are not attributed.
 - Pass/fail is taken as the runner reports it; tokenscope does not check the verifier.

@@ -103,13 +103,15 @@ All commands are read-only and cover every profile. Add `--json` for machine-rea
 | `hermes tokenscope models` | Per-model calls, tokens, cache-read share, weighted share and latency |
 | `hermes tokenscope sessions` | Top sessions by weighted units (`--top`, `--tree` for delegation trees) |
 | `hermes tokenscope trend` | Daily calls and weighted units with a sparkline (`--days`, `--local`) |
-| `hermes tokenscope anomalies` | Days and sessions unusual compared with your recent baseline (median/MAD score; `--threshold`, `--fail-on-anomaly` for cron; [docs/anomalies.md](docs/anomalies.md)) |
+| `hermes tokenscope anomalies` | Days and sessions unusual compared with your recent baseline (median/MAD score; `--seasonal` weekday baseline, `--by-project` with per-project thresholds, `--outcomes` pass rate on flagged days, `--fail-on-anomaly` for cron; [docs/anomalies.md](docs/anomalies.md)) |
+| `hermes tokenscope latency` | Time to first chunk, output tokens/s and duration per model, with weighted units per call; retried and untimed calls counted apart ([docs/latency.md](docs/latency.md)) |
 | `hermes tokenscope windows` | Use in rolling 5-hour and weekly windows, against limits if you set them |
 | `hermes tokenscope export --format csv\|jsonl\|otlp-json` | Offline export of ledger rows (ids hashed by default; OTLP spans follow the OTel GenAI conventions, see [docs/export.md](docs/export.md)) |
 | `hermes tokenscope report --out FILE` | One self-contained, offline HTML report: daily chart, models, top sessions, projects. No JavaScript or external requests; ids and project names hidden by default ([docs/report.md](docs/report.md)) |
+| `hermes tokenscope outcome record\|run` | Record a task outcome (pass/fail, optional 0..1 score, kind, labels) in a local store, or run a command and record its exit code ([docs/outcomes.md](docs/outcomes.md)) |
 | `hermes tokenscope check` | Budget gate for CI/cron: exits 1 on a breach of your limits, 4 on unknown with `--strict` ([docs/outcomes.md](docs/outcomes.md)) |
 | `hermes tokenscope budgets suggest\|show` | Propose a `budgets.json` for `check` from your own history (`--write` is the only write, never overwrites without `--force`), or show the current one ([docs/outcomes.md](docs/outcomes.md)) |
-| `hermes tokenscope outcomes` | Join pass/fail results (JSONL, JUnit, promptfoo) to weighted cost per verified success, with intervals |
+| `hermes tokenscope outcomes` | Join pass/fail results (JSONL, JUnit, promptfoo, or the outcome store) to weighted cost per verified success and per quality point, with intervals and sample sizes; `--group-by model\|profile\|kind\|label:KEY` |
 | `hermes tokenscope status` / `doctor` | Is the ledger healthy? Any rows dropped? |
 | `hermes tokenscope help` | Everything else (experiments, what-if simulation, pilot check) |
 
@@ -261,7 +263,7 @@ python -m pytest -q                      # needs pytest; dashboard tests also us
 hermes plugins validate .                # the same check the plugin catalog runs
 ```
 
-Installed-host tests skip unless `TOKENSCOPE_HERMES_SOURCE` and `TOKENSCOPE_HERMES_PYTHON` are set. Layout: `__init__.py` and `plugin.yaml` (the Hermes plugin entry), `tokenscope/` (core, CLI, reports), `dashboard/` (dashboard tab), `desktop/` (desktop-app tab), `docs/`, `tests/`, `benchmarks/`. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+Installed-host tests skip unless `TOKENSCOPE_HERMES_SOURCE` and `TOKENSCOPE_HERMES_PYTHON` are set. Layout: `__init__.py` and `plugin.yaml` (the Hermes plugin entry), `tokenscope/` (core, CLI, reports), `dashboard/` (dashboard tab), `desktop/` (desktop-app tab), `docs/`, `tests/`, `benchmarks/`. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md). Direction: [ROADMAP.md](ROADMAP.md).
 
 ## Licence
 

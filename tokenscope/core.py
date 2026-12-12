@@ -42,6 +42,18 @@ FINGERPRINT_COLUMNS = ('session_id', 'api_request_id', 'started_at', 'key_id', '
                        'tools_diff', 'retain_until', 'prev_api_request_id', 'cache_ttl_s', 'cache_ttl_min_s')
 FINGERPRINT_INSERT = (f"INSERT OR REPLACE INTO cache_fingerprints ({', '.join(FINGERPRINT_COLUMNS)}) "
                       f"VALUES ({','.join('?' for _ in FINGERPRINT_COLUMNS)})")
+# Stream timing of a main call (docs/latency.md), added in 0.6. A side table rather than new `requests` columns: an
+# earlier release inserts positional 21-value rows, so extra columns would break a downgrade. A row exists only when the
+# hook carried `first_chunk_at`; NULL there means Hermes reported no first chunk (not streamed), never 0.
+REQUEST_TIMING = '''CREATE TABLE IF NOT EXISTS request_timing (
+    event_id TEXT PRIMARY KEY, first_chunk_at REAL, finish_reason TEXT
+) WITHOUT ROWID'''
+
+
+class Request(tuple):
+    """A ``requests`` row. ``timing`` is its ``(first_chunk_at, finish_reason)`` for ``request_timing``, or None when
+    the hook did not report stream timing (auxiliary and failed calls, or a Hermes without ``first_chunk_at``)."""
+    timing = None
 
 
 class Fingerprint(tuple):
@@ -124,9 +136,17 @@ def project(hook, payload):
     if status is not None and not 100 <= status <= 599:
         status = None
     outcome = ('failed' if failed else 'stream_handoff' if aux and payload.get('streaming') is True else 'success')
-    return (event_id, request_id, 'auxiliary' if aux else 'main', outcome,
-            session, turn, task, provider, model, mode, aux_task if aux else None, started, ended, retry,
-            error_type, status, *_usage(payload.get('usage')))
+    row = Request((event_id, request_id, 'auxiliary' if aux else 'main', outcome,
+                   session, turn, task, provider, model, mode, aux_task if aux else None, started, ended, retry,
+                   error_type, status, *_usage(payload.get('usage'))))
+    if hook == 'post_api_request' and 'first_chunk_at' in payload:  # absent key = timing not reported (unknown)
+        first = payload['first_chunk_at']
+        ts = None if first is None else _timestamp(first)
+        # None = Hermes saw no first chunk (not streamed); an unparseable value records nothing, so it reads as
+        # 'not recorded' rather than asserting 'not streamed' from garbage
+        if first is None or ts is not None:
+            row.timing = (ts, identifier(payload.get('finish_reason')))
+    return row
 
 
 def runtime_setting(name, default, minimum, maximum):
@@ -189,11 +209,11 @@ def _has_retention_schema(db):
     return _has_table(db, 'ledger_retention')
 
 
-def _fingerprint_schema_current(db):
+def _additive_schema_current(db):
     if not _has_table(db, 'cache_fingerprints') or not _has_table(db, 'cache_fingerprints_expiry'):
         return False
     columns = {r[1] for r in db.execute('PRAGMA table_info(cache_fingerprints)')}
-    return all(name in columns for name, _ in FINGERPRINT_ADDED)
+    return all(name in columns for name, _ in FINGERPRINT_ADDED) and _has_table(db, 'request_timing')
 
 
 def connect_writer(db_path, *, max_bytes=None, retention_seconds=None):
@@ -224,7 +244,7 @@ def connect_writer(db_path, *, max_bytes=None, retention_seconds=None):
                         SELECT CASE WHEN EXISTS (SELECT 1 FROM requests) THEN ? END''',
                                (time.time() + retention_seconds,))
                     admit(db, path, max_bytes)
-        if not _fingerprint_schema_current(db):  # additive, so a ledger from any earlier release gains it
+        if not _additive_schema_current(db):  # additive, so a ledger from any earlier release gains it
             # Deliberately not gated by admit(): the table, its index and the added columns take a few pages. Gating
             # them would make a ledger already at its budget fail to open, so housekeeping could never prune it back
             # under budget and every later request row would be lost, with the feature on or off.
@@ -255,6 +275,17 @@ def _migrate_fingerprints(db):
         if name not in columns:
             db.execute(f'ALTER TABLE cache_fingerprints ADD COLUMN {name} {kind}')
     db.execute(FINGERPRINT_INDEX)
+    db.execute(REQUEST_TIMING)  # the 0.6 timing table rides the same additive, un-admitted migration
+
+
+def sweep_timing(db):
+    """Delete timing rows whose request is gone: an earlier release, run after a downgrade, prunes requests without
+    knowing this table. An anti-join over the table, so the observer runs it once per connection from housekeeping,
+    never on open or per event. Return how many."""
+    if not _has_table(db, 'request_timing'):
+        return 0
+    return db.execute('''DELETE FROM request_timing WHERE NOT EXISTS
+        (SELECT 1 FROM requests r WHERE r.event_id = request_timing.event_id)''').rowcount
 
 
 def insert_fingerprint(db, row):
@@ -273,6 +304,9 @@ def insert(db, row, retention_seconds):
     if not db.execute(f'INSERT INTO requests VALUES ({placeholders}) ON CONFLICT(event_id) DO NOTHING', row).rowcount:
         return False
     db.execute('INSERT INTO request_receipts VALUES (?, ?)', (row[0], time.time() + retention_seconds))
+    timing = getattr(row, 'timing', None)
+    if timing is not None and _has_table(db, 'request_timing'):  # absent only if this open's migration failed
+        db.execute('INSERT OR REPLACE INTO request_timing VALUES (?, ?, ?)', (row[0], *timing))
     return True
 
 
@@ -322,6 +356,8 @@ def maintain(db, path, max_bytes):
         if ids:
             db.executemany('DELETE FROM requests WHERE event_id = ?', ids)
             db.executemany('DELETE FROM request_receipts WHERE event_id = ?', ids)
+            if _has_table(db, 'request_timing'):
+                db.executemany('DELETE FROM request_timing WHERE event_id = ?', ids)
             add_health(db, {'pruned': len(ids)})
             admit(db, path, max_bytes)
     if ids:

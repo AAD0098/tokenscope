@@ -44,7 +44,7 @@ def _health(db_path, doctor=False):
 
 
 V2 = {'tools', 'projects', 'waste', 'windows', 'today', 'week', 'context', 'whatif', 'compress-audit', 'models', 'sessions', 'trend',
-      'anomalies'}
+      'anomalies', 'latency'}
 
 
 def _v2(args):
@@ -106,14 +106,33 @@ def _v2(args):
                                 covered_from=sources.ledger_start(home, only))
         text = getattr(bd, f'render_{args.command}')(data)
     elif args.command == 'anomalies':
-        from . import anomalies
+        from . import anomalies, gate, outcomes
 
-        rows = sources.load_requests(home, only, now - (args.days + anomalies.BASELINE_DAYS + 2) * 86400)
+        try:
+            cfg = anomalies.load_config(home)
+            tasks = outcomes.load_tasks(args.outcomes) if args.outcomes else None
+        except (gate.ConfigError, outcomes.InputError) as e:
+            print(f'tokenscope anomalies: config error: {e}', file=sys.stderr)
+            return gate.CONFIG
+        except RecursionError:  # exit 1 would read as an anomaly to cron
+            print('tokenscope anomalies: config error: input nested too deeply', file=sys.stderr)
+            return gate.CONFIG
+        reach = anomalies.SEASONAL_WEEKS * 7 if args.seasonal else anomalies.BASELINE_DAYS
+        rows = sources.load_requests(home, only, now - (args.days + reach + 2) * 86400)
         data = anomalies.report(rows, sources.load_sessions(home), now, args.days, mult, args.local,
-                                covered_from=sources.ledger_start(home, only), threshold=args.threshold,
-                                min_baseline=args.min_baseline, recent_days=args.recent_days)
+                                covered_from=sources.ledger_start(home, only),
+                                threshold=args.threshold or cfg.get('threshold', 3.5),
+                                min_baseline=args.min_baseline or cfg.get('min_baseline'), recent_days=args.recent_days,
+                                seasonal=args.seasonal, by_project=args.by_project, project_cfg=cfg, tasks=tasks,
+                                include_projects=args.include_projects)
         print(json.dumps(data, indent=2) if args.json else anomalies.render(data))
         return 1 if args.fail_on_anomaly and anomalies.has_high(data) else 0
+    elif args.command == 'latency':
+        from . import latency
+
+        data = latency.report(sources.load_latency_rows(home, only, now - args.days * 86400), sources.load_sessions(home),
+                              args.by, mult, args.days)
+        text = latency.render(data)
     elif args.command == 'projects':
         data = attrib.projects_report(sources.load_requests(home, only, since), sources.load_sessions(home),
                                       multipliers=mult)
@@ -234,6 +253,14 @@ def _positive_int(text):
     return int(value)
 
 
+def _group_by(text):
+    from .core import identifier
+
+    if text in ('model', 'profile', 'kind') or (text.startswith('label:') and identifier(text[6:])):
+        return text
+    raise argparse.ArgumentTypeError('must be model, profile, kind or label:KEY')
+
+
 def _num_map(text, allowed=None):
     try:
         value = json.loads(text)
@@ -327,6 +354,7 @@ def main(argv=None):
                         ('models', 'per-model calls, tokens, cache share, latency'),
                         ('sessions', 'top sessions by weighted units'), ('trend', 'daily calls and weighted units'),
                         ('anomalies', 'days and sessions unusual against a trailing baseline'),
+                        ('latency', 'time to first chunk, output tokens/s and duration of main calls'),
                         ('today', 'last-24h summary'), ('week', 'last-7d summary')):
         sub = commands.add_parser(name, help=help_)
         sub.add_argument('--json', action='store_true')
@@ -334,12 +362,15 @@ def main(argv=None):
         sub.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
         if name in ('today', 'week'):
             sub.add_argument('--calendar', action='store_true', help='local calendar day / Mon-start week so far (default: rolling)')
-        if name in ('projects', 'windows', 'today', 'week', 'whatif', 'models', 'sessions', 'trend', 'anomalies'):
+        if name in ('projects', 'windows', 'today', 'week', 'whatif', 'models', 'sessions', 'trend', 'anomalies', 'latency'):
             sub.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"opus": 1.67}')
         if name == 'tools':
             sub.add_argument('--terminal', action='store_true', help='also list terminal calls by command family')
         if name in ('tools', 'projects', 'waste', 'compress-audit'):
             sub.add_argument('--days', type=_positive, help='only the last N days (default: all time)')
+        if name == 'latency':
+            sub.add_argument('--days', type=_positive_int, default=7, help='last N days (default 7)')
+            sub.add_argument('--by', choices=('model', 'provider', 'profile'), default='model', help='group by (default model)')
         if name in ('models', 'sessions', 'trend'):
             sub.add_argument('--days', type=_positive_int, default=14 if name == 'trend' else 7,
                              help=f"last N days (default {14 if name == 'trend' else 7})")
@@ -348,8 +379,14 @@ def main(argv=None):
             sub.add_argument('--tree', action='store_true', help='group delegated children under their root session')
         if name == 'anomalies':
             sub.add_argument('--days', type=_positive_int, default=28, help='days to check (default 28)')
-            sub.add_argument('--threshold', type=_positive, default=3.5, help='flag at |modified z| >= this (default 3.5)')
-            sub.add_argument('--min-baseline', type=_positive_int, default=7, help='baseline values needed to score (default 7)')
+            sub.add_argument('--threshold', type=_positive, help='flag at |modified z| >= this (default 3.5, or anomalies.json)')
+            sub.add_argument('--min-baseline', type=_positive_int,
+                             help='baseline values needed to score (default 7; 4 with --seasonal; or anomalies.json)')
+            sub.add_argument('--seasonal', action='store_true', help='baseline = same weekday over the previous 8 weeks')
+            sub.add_argument('--by-project', action='store_true', help='also score daily weighted units per project against its own baseline')
+            sub.add_argument('--include-projects', action='store_true', help='show project names (default: 8-character hashes)')
+            sub.add_argument('--outcomes', type=Path, action='append',
+                             help='result file (as for `outcomes`, repeatable): pass rate on flagged days vs baseline days')
             sub.add_argument('--recent-days', type=_positive_int, default=7, help='sessions active in the last N days (default 7)')
             sub.add_argument('--fail-on-anomaly', action='store_true', help='exit 1 when a HIGH anomaly is flagged (for cron)')
         if name in ('trend', 'anomalies'):
@@ -445,14 +482,36 @@ def main(argv=None):
     bg.add_argument('--profile', action='append', help='only these profiles (default: all)')
     bg.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     oc = commands.add_parser('outcomes', help='join pass/fail results (jsonl, junit, promptfoo) to weighted cost per verified success')
-    oc.add_argument('--results', type=Path, action='append', required=True, help='result file (repeatable)')
+    oc.add_argument('--results', type=Path, action='append', help='result file (repeatable); default: the outcome store written by `tokenscope outcome`')
     oc.add_argument('--baseline', type=Path, action='append', help='second result set for a paired comparison (repeatable)')
     oc.add_argument('--format', choices=('auto', 'jsonl', 'junit', 'promptfoo'), default='auto')
     oc.add_argument('--seed', type=int, default=0, help='bootstrap seed (default 0)')
     oc.add_argument('--resamples', type=_positive_int, default=2000, help='bootstrap resamples (default 2000)')
     oc.add_argument('--json', action='store_true')
+    oc.add_argument('--since', type=_positive, metavar='DAYS', help='store only: rows recorded in the last DAYS days')
+    oc.add_argument('--group-by', type=_group_by, metavar='model|profile|kind|label:KEY', help='per-group blocks (see docs/outcomes.md)')
     oc.add_argument('--profile', action='append', help='only these profiles for time-window joins; session joins always follow delegation across profiles (default: all)')
     oc.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    ot = commands.add_parser('outcome', help='record outcomes (tests, exit codes, reviews) in the outcome store').add_subparsers(
+        dest='outcome', required=True)
+    for name, hlp in (('record', 'append one outcome to <home>/tokenscope/outcomes.jsonl'),
+                      ('run', 'run a command and record whether it exited 0 (time-window join: may include concurrent work)')):
+        o = ot.add_parser(name, help=hlp)
+        o.add_argument('--id', required=name == 'record', help='task id' + ('' if name == 'record' else ' (default run-<UTC time>-<8 hex>)'))
+        o.add_argument('--kind', default='exit' if name == 'run' else None, help='test|exit|review|user|eval')
+        o.add_argument('--label', action='append', metavar='KEY=VALUE', help='identifier labels, max 16 (repeatable)')
+        o.add_argument('--session', help='Hermes session id to join to')
+        o.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+        if name == 'record':
+            g = o.add_mutually_exclusive_group(required=True)
+            g.add_argument('--passed', dest='passed', action='store_true')
+            g.add_argument('--failed', dest='passed', action='store_false')
+            o.add_argument('--score', help='quality score in [0, 1]')
+            o.add_argument('--start', help='window start (epoch or ISO-8601) instead of --session')
+            o.add_argument('--end', help='window end')
+        o.add_argument('--replace', action='store_true', help='overwrite an existing id (exit 2 without it)')
+        if name == 'run':
+            o.add_argument('cmd', nargs=argparse.REMAINDER, help='-- CMD [ARGS...]')
     pc = commands.add_parser('pilot-check')
     pc.add_argument('--state-db', type=Path, required=True)
     pc.add_argument('--ledger', type=Path, action='append', required=True,
@@ -482,6 +541,10 @@ def main(argv=None):
         report = check(args.state_db, args.ledger, args.session, args.day, params, since=args.since)
         print(json.dumps(report, indent=2))
         return EXIT_CODES[report['verdict']]
+    if args.command == 'outcome':
+        from . import outcomes
+
+        return outcomes.run_outcome(args)
     if args.command in ('check', 'outcomes', 'budgets'):
         from . import budgets, gate, outcomes
 
