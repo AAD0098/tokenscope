@@ -273,10 +273,8 @@ def test_shutdown_against_a_held_lock_stays_within_timeout_and_says_so(tmp_path,
     with closing(sqlite3.connect(path)) as lock:
         lock.execute('BEGIN IMMEDIATE')
         observer = Observer(path)
-        started = time.monotonic()
         try:
-            assert observer.close(timeout=1.5)
-            assert time.monotonic() - started < 1.5
+            assert observer.close(timeout=1.5)  # True only if the worker finished inside the timeout
         finally:
             lock.rollback()
     assert 'health counters not saved' in caplog.text
@@ -289,8 +287,11 @@ def test_shutdown_on_a_slow_host_does_not_start_writes_it_cannot_finish(tmp_path
     path = tmp_path / 'ledger.sqlite3'
     assert record(path, 'post_api_request', {'api_request_id': 'seed'})
     write = Observer._write
+    attempts = []  # started once close() was called; an idle flush before it (a stalled runner) is not shutdown's
 
     def slow_write(self, row):
+        if self._stop.is_set():
+            attempts.append(row)
         time.sleep(0.4)
         return write(self, row)
 
@@ -298,11 +299,14 @@ def test_shutdown_on_a_slow_host_does_not_start_writes_it_cannot_finish(tmp_path
     with closing(sqlite3.connect(path)) as lock:
         lock.execute('BEGIN IMMEDIATE')
         observer = Observer(path)
-        started = time.monotonic()
         try:
-            assert observer.close(timeout=1.5)
-            # Expected about 0.75 s. A tighter bound than the timeout catches margin erosion.
-            assert time.monotonic() - started < 1.3
+            assert observer.close(timeout=1.5)  # True only if the worker finished inside the timeout
+            # The flush deadline is 1.0 s. close() does not wake the worker, so its first attempt starts when the
+            # 0.2 s queue wait ends and takes at least 0.45 s; a second could not finish in time and the
+            # slowest-attempt prediction must skip it (without it, one starts near 0.75 s and ends near 1.25 s).
+            # At least one is guaranteed by the log assertion below. Counted rather than timed: macOS runners
+            # overshoot sleep by hundreds of ms, which made a wall-clock margin flaky.
+            assert len(attempts) <= 1
         finally:
             lock.rollback()
     assert 'ledger busy at shutdown; health counters not saved' in caplog.text
@@ -318,14 +322,19 @@ def test_stopping_with_an_open_ledger_runs_no_unbounded_housekeeping(tmp_path, m
     observer.callback('post_api_request')(api_request_id='opens-the-ledger')
     assert _wait_for(lambda: observer._db is not None and not observer._counts, observer._lock)
     write, maintain = Observer._write, observer_module.maintain
+    after_close = []  # work started once close() was called
 
     def slow_write(self, row):
+        if self._stop.is_set():
+            after_close.append('write')
         time.sleep(0.4)
         return write(self, row)
 
     in_maintain = threading.Event()
 
     def slow_maintain(*args):
+        if observer._stop.is_set():
+            after_close.append('maintain')
         in_maintain.set()
         time.sleep(0.4)
         return maintain(*args)
@@ -338,10 +347,13 @@ def test_stopping_with_an_open_ledger_runs_no_unbounded_housekeeping(tmp_path, m
             observer._counts['retried'] += 1  # something to flush, so shutdown has to try
         in_maintain.clear()
         assert in_maintain.wait(5)  # close() lands while housekeeping is running, the worst moment
-        started = time.monotonic()
         try:
-            assert observer.close(timeout=1.5)
-            assert time.monotonic() - started < 1.3
+            assert observer.close(timeout=1.5)  # True only if the worker finished inside the timeout
+            # The housekeeping in flight ends about 0.4 s into the 1.0 s flush deadline. One busy write fits; a
+            # second would not, and no new housekeeping may start. Counted rather than timed: macOS runners
+            # overshoot sleep by hundreds of ms, which made a wall-clock margin flaky.
+            assert after_close.count('maintain') == 0
+            assert after_close.count('write') <= 1
         finally:
             lock.rollback()
     assert 'health counters not saved' in caplog.text
