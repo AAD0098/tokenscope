@@ -110,7 +110,8 @@ def test_digest_all_unknown_day_profile_and_period_are_none_not_zero(tmp_path):
     assert m['daily_min'] == m['daily_max'] == m['weighted'] > 0
     only_unknown = summary.digest_metrics(home, ['bad'], 2, NOW)
     assert only_unknown['weighted'] is None and only_unknown['profiles']['bad']['unknown_usage_calls'] == 1
-    assert only_unknown['daily_max'] == only_unknown['daily_min'] == 0  # the day without calls stays 0; unknown day is out
+    # `bad`'s ledger starts yesterday: the day before is not covered (unknown, not 0) and the unknown day is out
+    assert only_unknown['daily_max'] is None and only_unknown['daily_min'] is None and only_unknown['uncovered_days'] == 1
     base = summary.digest_metrics(home, None, 2, NOW)
     d = summary.diff_metrics(base, base)
     assert d['unknown_usage_profiles'] == ['bad'] and d['common_profiles'] == 1

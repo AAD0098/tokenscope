@@ -7,7 +7,8 @@ from collections import defaultdict
 from .attrib import _weighted_total, pct_text, projects_report, tools_report, used_text, waste_report, windows_report
 from .diagnose import DEFAULT_WEIGHTS, LABEL, usage_known
 from .diagnose import weighted as _weighted
-from .sources import latest_main, latest_main_by_profile, load_config, load_requests, load_sessions, load_tool_results, sid8
+from .sources import (latest_main, latest_main_by_profile, ledger_start, load_config, load_requests, load_sessions,
+                      load_tool_results, sid8)
 
 CAP = 160_000  # default reference size for the meter; set `cap` in <home>/tokenscope/alert-settings.json
 SOON, NOW = 120_000, 150_000
@@ -190,32 +191,48 @@ def digest_metrics(home, only, days, now):
         w = sum(_weighted(r, DEFAULT_WEIGHTS).values())
         day[d] += w
         prof[r['profile']]['weighted'] += w
-    # a day (or profile) with calls but none of known usage is None; a day with no calls at all stays 0 (whether such a
-    # day is covered by the ledger is not checked here)
-    daily = []
+    # a day (or profile) with calls but none of known usage is None; a day with no calls is 0 only when the ledger
+    # covers it (on or after the local day of the ledger's first row), else None: not covered is unknown, not zero.
+    # Coverage is ledger-wide (earliest row across the selected profiles), as in breakdown.trend_report.
+    covered_from = ledger_start(home, only)
+    first_covered = None if covered_from is None else datetime.datetime.fromtimestamp(covered_from).date()
+    daily, uncovered = [], 0
     for i in range(days):
         d = first + datetime.timedelta(days=i)
-        daily.append(day[d] if d in day else (None if day_calls.get(d) else 0.0))
+        if d in day:
+            daily.append(day[d])
+        elif day_calls.get(d):
+            daily.append(None)
+        elif first_covered is None or d < first_covered:
+            daily.append(None)
+            uncovered += 1
+        else:
+            daily.append(0.0)
     known = [x for x in daily if x is not None]
     unknown_usage_calls = sum(v['unknown_usage_calls'] for v in prof.values())
     rnd = lambda f, xs: round(f(xs)) if xs else None
     return dict(label=LABEL, multipliers='none (default weights only)', start=start, end=end, days=days, calls=len(rows),
-                unknown_usage_calls=unknown_usage_calls,
-                weighted=None if rows and len(rows) == unknown_usage_calls else round(sum(known)), daily_min=rnd(min, known), daily_max=rnd(max, known),
+                unknown_usage_calls=unknown_usage_calls, uncovered_days=uncovered,
+                weighted=None if not known or (rows and len(rows) == unknown_usage_calls) else round(sum(known)),
+                daily_min=rnd(min, known), daily_max=rnd(max, known),
                 profiles={k: dict(weighted=None if v['unknown_usage_calls'] == v['calls'] else round(v['weighted']),
                                   calls=v['calls'], unknown_usage_calls=v['unknown_usage_calls'])
                           for k, v in sorted(prof.items())})
 
 
 def diff_metrics(base, cur):
-    """Compare weighted units per day over the profile set present in both; report interval of the baseline days."""
+    """Compare weighted units per covered day over the profile set present in both; report interval of the baseline
+    days. Days the ledger did not cover are unknown: they are left out of the per-day average, and the change figure
+    is None when either side has any (baselines pinned before uncovered_days existed count as fully covered)."""
     both = set(base['profiles']) & set(cur['profiles'])
     common = sorted(p for p in both if base['profiles'][p]['weighted'] is not None and cur['profiles'][p]['weighted'] is not None)
-    b = sum(base['profiles'][p]['weighted'] for p in common) / base['days']
-    c = sum(cur['profiles'][p]['weighted'] for p in common) / cur['days']
+    ub, uc = base.get('uncovered_days', 0), cur.get('uncovered_days', 0)
+    nb, nc = base['days'] - ub, cur['days'] - uc
+    b = sum(base['profiles'][p]['weighted'] for p in common) / nb if nb else None
+    c = sum(cur['profiles'][p]['weighted'] for p in common) / nc if nc else None
     return dict(common_profiles=len(common), excluded=sorted(set(base['profiles']) ^ set(cur['profiles'])),
-                unknown_usage_profiles=sorted(both - set(common)),
-                baseline_per_day=round(b), current_per_day=round(c),
-                change_pct=round(100 * (c - b) / b) if b else None,
+                unknown_usage_profiles=sorted(both - set(common)), uncovered_days=[ub, uc],
+                baseline_per_day=None if b is None else round(b), current_per_day=None if c is None else round(c),
+                change_pct=round(100 * (c - b) / b) if b and c is not None and not ub and not uc else None,
                 baseline_daily_range=[base['daily_min'], base['daily_max']],
                 current_daily_range=[cur['daily_min'], cur['daily_max']])

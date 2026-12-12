@@ -4,6 +4,15 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+### Fixed
+- `whatif` no longer sums unknown usage as zero. Calls without reported usage are left out of the baseline and counted
+  (`left_out`), a main session with any such call is left out of the replay whole (an unknown call made the session's
+  base prompt 0), and a profile with no call left shows `unknown` (`null`) instead of `0` / `+0.0%`.
+- The pinned digest metrics (`scripts/tokenscope_digest.py`) count a day with no calls as 0 only when the ledger covers
+  it; days before the ledger's first row are unknown (`null`, counted in `uncovered_days`) and left out of
+  `daily_min`/`daily_max`. With no ledger, `weighted` is `null`, not 0. The baseline diff averages over covered days
+  only and gives no `change_pct` when either side has uncovered days.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added

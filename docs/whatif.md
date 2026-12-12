@@ -29,6 +29,10 @@ Base = the smallest prompt seen in that session. Result size = chars/4. Result-t
   this is **not** charged. Compression is likewise charged only for the summary, not the call that reads the old context to write it.
 - Only `main` calls change; auxiliary/compression calls and calls without a session id stay as recorded.
 - Results from before the window are not applied; sessions that straddle the window start use their in-window calls only.
+- Unknown usage is never counted as 0. A call without reported input/output tokens is left out of the baseline, and a
+  `main` session with any such call is left out whole (baseline, policies, base prompt and 1M rows), because the replay
+  needs every prompt size in order. The counts are in `left_out` (`unknown_usage_rows`, `unknown_usage_sessions`,
+  `known_rows_in_those_sessions`, and `session_profiles`: the profiles whose rows are now partial) and on a `left out:` line. A profile with no call left shows `unknown` (`null`).
 - Rows are sensitive to the compression assumption: with the base prompt cached, lower caps save; with `--rewrite-base`
   the same caps can cost more. Always run both before acting.
 

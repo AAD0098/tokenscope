@@ -10,7 +10,7 @@ from collections import defaultdict
 from statistics import median
 
 from .attrib import _weighted_total
-from .diagnose import DEFAULT_WEIGHTS, _multiplier
+from .diagnose import DEFAULT_WEIGHTS, _multiplier, usage_known
 
 BASE_CUTS = (5_000, 10_000, 15_000)
 CAPS, CLIPS, MASKS = (60_000, 80_000, 100_000, 120_000), (2_000, 5_000, 10_000, 20_000), (5, 10, 20)
@@ -77,7 +77,19 @@ def _delta(sessions, results, weights, mult, meta, refetch, summary, **policy):
 
 
 def whatif(rows, results, meta, days, weights=None, multipliers=None, summary=4000, refetch=0.10, rewrite_base=False):
+    """Unknown usage is never summed as 0: a row whose usage is unknown (diagnose.usage_known) is left out and counted,
+    and a main session with any such call is left out whole (the replay needs every prompt size in order). A profile
+    with no row left has weighted units None (unknown)."""
     weights = {**DEFAULT_WEIGHTS, **(weights or {})}
+    profiles = {r['profile'] for r in rows}
+    unknown = [r for r in rows if not usage_known(r)]
+    lost = [r for r in unknown if r['kind'] == 'main' and r['session_id']]
+    gone = {r['session_id'] for r in lost}
+    kept = [r for r in rows if usage_known(r) and not (r['kind'] == 'main' and r['session_id'] in gone)]
+    left_out = dict(unknown_usage_rows=len(unknown), unknown_usage_sessions=len(gone),
+                    known_rows_in_those_sessions=len(rows) - len(unknown) - len(kept),
+                    session_profiles=sorted({r['profile'] for r in lost}))
+    rows = kept
     mains = defaultdict(list)
     for r in rows:
         if r['kind'] == 'main' and r['session_id']:
@@ -98,7 +110,8 @@ def whatif(rows, results, meta, days, weights=None, multipliers=None, summary=40
     out = []
     for name, kw in pol:
         d = _delta(mains, res, weights, multipliers, meta, refetch, summary, rewrite_base=rewrite_base, **kw)
-        out.append(dict(policy=name, by_profile={p: round(d.get(p, 0)) for p in sorted(base)}, total=round(sum(d.values()))))
+        out.append(dict(policy=name, by_profile={p: round(d.get(p, 0)) if p in base else None for p in sorted(profiles)},
+                        total=round(sum(d.values())) if base else None))
     one_m = defaultdict(float)
     for sid, calls in mains.items():
         model = (meta.get(sid) or {}).get('model') or calls[0]['model'] or ''
@@ -120,23 +133,33 @@ def whatif(rows, results, meta, days, weights=None, multipliers=None, summary=40
                              f'{"rewritten too" if rewrite_base else "stays cached for compress, rewritten after idle"}; summary output charged); '
                              f'clip/mask refetch penalty = {refetch:.0%} of removed tokens written + read once; no cache-prefix '
                              'invalidation or quality effect modelled (biases toward lower simulated use); only main calls change'),
-                baseline=dict(by_profile={p: round(v) for p, v in sorted(base.items())}, total=round(sum(base.values()))),
+                baseline=dict(by_profile={p: round(base[p]) if p in base else None for p in sorted(profiles)},
+                              total=round(sum(base.values())) if base else None),
+                left_out=left_out,
                 policies=out,
                 one_m_below_160k=dict(by_profile={p: round(v) for p, v in sorted(one_m.items())}, total=round(sum(one_m.values()))))
 
 
 def render(d):
-    profs, tot = list(d['baseline']['by_profile']), d['baseline']['total'] or 1
-    pct = lambda v, b: f'{100 * v / b:+.1f}%' if b else 'n/a'
+    profs, tot = list(d['baseline']['by_profile']), d['baseline']['total']
+    pct = lambda v, b: 'unknown' if v is None or b is None else f'{100 * v / b:+.1f}%' if b else 'n/a'
+    num = lambda v: 'unknown' if v is None else f'{v:,}'
+    lo = d['left_out']
     lines = [f"tokenscope whatif: last {d['days']}d, weighted-unit change vs actual ({d['label']})", 'assumptions: ' + d['assumptions'],
-             f"baseline weighted units: total {d['baseline']['total']:,}; " +
-             ', '.join(f"{p} {v:,}" for p, v in d['baseline']['by_profile'].items()),
-             f"{'policy':<34}{'total':>14}{'%':>8}  by profile (%)"]
+             f"baseline weighted units: total {num(d['baseline']['total'])}; " +
+             ', '.join(f"{p} {num(v)}" for p, v in d['baseline']['by_profile'].items())]
+    if lo['unknown_usage_rows']:
+        lines.append(f"left out: {lo['unknown_usage_rows']:,} calls with unknown usage, never counted as 0; "
+                     f"{lo['unknown_usage_sessions']:,} main sessions with such a call left out whole "
+                     f"(+{lo['known_rows_in_those_sessions']:,} known calls"
+                     + (f"; profiles {', '.join(lo['session_profiles'])}: partial" if lo['session_profiles'] else '') + ')')
+    lines.append(f"{'policy':<34}{'total':>14}{'%':>8}  by profile (%)")
     for p in d['policies']:
-        lines.append(f"{p['policy']:<34}{p['total']:>+14,}{pct(p['total'], tot):>8}  " +
+        lines.append(f"{p['policy']:<34}{'unknown' if p['total'] is None else format(p['total'], '+,'):>14}{pct(p['total'], tot):>8}  " +
                      ' '.join(f"{n[:6]} {pct(p['by_profile'][n], d['baseline']['by_profile'][n])}" for n in profs))
     m = d['one_m_below_160k']
-    lines.append(f"1M-variant sessions that never exceeded 160K: {m['total']:,} weighted units ({100 * m['total'] / tot:.1f}% of total; "
+    share = f'{100 * m["total"] / tot:.1f}%' if tot else 'unknown' if tot is None else 'n/a'
+    lines.append(f"1M-variant sessions that never exceeded 160K: {m['total']:,} weighted units ({share} of total; "
                  'standard-model candidates, no price claim) ' + ', '.join(f"{p} {v:,}" for p, v in m['by_profile'].items()))
     lines.append('(g) smaller base prompt, UPPER BOUND: every main call reads X fewer cache-read tokens (priced as cache read, nothing else charged)')
     lines.append(f"{'profile':<24}{'sessions':>9}{'median base':>12}" + ''.join(f'{x // 1000}K %'.rjust(10) for x in BASE_CUTS))
