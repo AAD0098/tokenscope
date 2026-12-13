@@ -4,7 +4,7 @@
 # tests/test_release_ready.py guards this.
 [project]
 name = "tokenscope"
-version = "0.5.0"
+version = "0.6.0"
 description = "See where your Hermes Agent tokens go: a local, read-only usage ledger, CLI and dashboard tab"
 readme = "README.md"
 requires-python = ">=3.11"

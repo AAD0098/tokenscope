@@ -4,6 +4,8 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-13
+
 Phase 1 of [ROADMAP.md](ROADMAP.md): measure quality alongside cost.
 
 ### Added
@@ -110,7 +112,8 @@ First public, self-installable release.
 
 - Observe-only ledger, reporting CLI, dashboard tab, desktop tab and context alert, validated in a three-day live pilot (2,214 of 2,214 calls captured). Manual-copy install only.
 
-[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.6.0
 [0.5.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.5.0
 [0.4.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.4.0
 [0.3.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.3.0
