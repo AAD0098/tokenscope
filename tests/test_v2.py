@@ -476,3 +476,58 @@ def test_load_tool_results_same_call_id_in_two_sessions_prefers_own_session(tmp_
     from tokenscope.sources import load_tool_results
     rows = load_tool_results(home, big_tokens=20000)
     assert {r['session']: r['path'] for r in rows} == {'a': '/a.py', 'b': '/b.py'}
+
+
+def test_load_requests_columns_subset_matches_full_rows(tmp_path):
+    from tokenscope import attrib, sources
+    home = make_home(tmp_path)
+    full = sources.load_requests(home)
+    cols = attrib.WASTE_COLUMNS
+    part = sources.load_requests(home, columns=cols)
+    assert len(part) == len(full) > 0
+    assert all(set(r) == {*cols, 'profile'} for r in part)
+    assert [{k: r[k] for k in (*cols, 'profile')} for r in full] == part  # same rows, same order
+    for bad in (('started_at FROM requests; --',), 'started_at', (), ('kind',), ('started_at', 'no_such_column')):
+        with pytest.raises(ValueError):
+            sources.load_requests(home, columns=bad)
+    # waste_report reads only WASTE_COLUMNS: same findings from the narrow rows
+    assert attrib.waste_report(part, []) == attrib.waste_report(full, [])
+
+
+def test_distinctive_scans_distinct_lines_same_tokens():
+    from tokenscope import sources
+
+    def whole_text(text, cap=5000):  # the original: both patterns over the whole text
+        found = {t.lower() for rx in (sources._PATHISH, sources._IDISH) for t in rx.findall(text[:400_000]) if len(t) >= 6}
+        return sorted(found, key=len, reverse=True)[:cap]
+
+    atoms = ['a.py', 'data.json', 'abc123def456', 'x-1234567890-y', '\n', '\n', '\r\n', ' ', 'foo_bar.c', '-', '.', 'é.txt',
+             '1' * 12, 'tok-en-9', 'a' * 70 + '1', '\t', '/usr/lib/libz.so.1', 'ID0123456789']
+    import random
+    rng = random.Random(7)
+    for _ in range(1500):
+        t = ''.join(rng.choice(atoms) for _ in range(rng.randint(0, 60)))
+        assert sorted(sources.distinctive(t)) == sorted(whole_text(t)), repr(t)
+    head = 'keep_me.py\n'  # a file name that straddles the 400,000-char cut: only its first 10 chars are kept
+    edge = head + 'x' * (399_990 - len(head) - 1) + '\n' + 'abcdefghij12345.py'
+    assert edge.index('abcdefghij12345.py') == 399_990
+    assert sources.distinctive(edge) == whole_text(edge) == ['keep_me.py']
+    assert 'abcdefghij12345.py' in sources._PATHISH.findall(edge)  # so the cut, not the patterns, dropped it
+
+
+def test_load_requests_columns_skips_ledger_without_requests_table(tmp_path):
+    from tokenscope import sources
+    home = make_home(tmp_path)
+    broken = home / 'profiles' / 'empty' / 'tokenscope' / 'ledger.sqlite3'
+    broken.parent.mkdir(parents=True)
+    sqlite3.connect(broken).close()  # a ledger file with no requests table
+    rows = sources.load_requests(home, columns=('started_at', 'kind'))
+    assert rows and {r['profile'] for r in rows} == {r['profile'] for r in sources.load_requests(home)} - {'empty'}
+
+
+def test_distinctive_cap_ties_are_deterministic():
+    from tokenscope import sources
+    tokens = [f'file{i:03d}.py' for i in range(50)]  # 50 equal-length tokens
+    a = sources.distinctive(' '.join(tokens), cap=5)
+    b = sources.distinctive(' '.join(reversed(tokens)), cap=5)
+    assert a == b == tokens[:5]

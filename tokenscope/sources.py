@@ -62,15 +62,28 @@ def _ro(path):
     return sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)
 
 
-def load_requests(home, only=None, since=None):
-    """Successful ledger rows from all profiles, each tagged with 'profile'."""
+def load_requests(home, only=None, since=None, columns=None):
+    """Successful ledger rows from all profiles, each tagged with 'profile'. `columns` (a tuple of requests-table column
+    names, must include started_at) keeps only those fields per row: a caller that reads a handful of fields
+    avoids holding the other ~15 for every call. A column a ledger lacks raises ValueError (it is never read as an
+    empty ledger). Default: every column."""
+    if columns is not None:
+        if (not isinstance(columns, (tuple, list)) or not columns or 'started_at' not in columns
+                or not all(isinstance(c, str) and re.fullmatch(r'[a-z_]+', c) for c in columns)):
+            raise ValueError('columns must be a non-empty tuple of plain column names including started_at')
+    sel = ', '.join(columns) if columns else '*'
     rows = []
     for name, d in profile_dirs(home, only):
         try:
             with reader(d / 'tokenscope' / 'ledger.sqlite3') as db:
                 if db is None:
                     continue
-                q = "SELECT * FROM requests WHERE outcome = 'success' AND started_at IS NOT NULL" + (
+                if columns:
+                    have = {r[1] for r in db.execute('PRAGMA table_info(requests)')}
+                    have = {h.lower() for h in have}
+                    if have and not set(columns) <= have:  # no table at all: the query below fails and the ledger is skipped
+                        raise ValueError(f"ledger of profile {name} lacks column(s): {', '.join(sorted(set(columns) - have))}")
+                q = f"SELECT {sel} FROM requests WHERE outcome = 'success' AND started_at IS NOT NULL" + (
                     ' AND started_at >= ?' if since is not None else '')
                 rows += [dict(r, profile=name) for r in db.execute(q, (since,) if since is not None else ())]
         except (OSError, sqlite3.Error):
@@ -255,8 +268,11 @@ _IDISH = re.compile(r'\b(?=[\w-]{0,80}\d)[\w-]{10,80}\b')  # id-like: long, has 
 
 def distinctive(text, cap=5000):
     """Up to `cap` lower-cased file names / id-like tokens in text (used in-process only, never output)."""
-    found = {t.lower() for rx in (_PATHISH, _IDISH) for t in rx.findall(text[:400_000]) if len(t) >= 6}
-    return sorted(found, key=len, reverse=True)[:cap]
+    # Neither pattern can match across a newline, so scanning each distinct line once finds exactly the same tokens;
+    # repeated lines (logs, listings, retried output) are then scanned once instead of every time.
+    lines = set(text[:400_000].split('\n'))
+    found = {t.lower() for rx in (_PATHISH, _IDISH) for line in lines for t in rx.findall(line) if len(t) >= 6}
+    return sorted(found, key=lambda t: (-len(t), t))[:cap]  # ties by name: the same tokens survive the cap every run
 
 
 _WORD = re.compile(r'[\w-]+(?:\.[\w-]+)*')

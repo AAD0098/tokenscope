@@ -121,6 +121,10 @@ HEURISTIC_NOTE = ('unreferenced large results are a heuristic: no later assistan
                   'shared a file name or id-like token with the result; results without such tokens are not judged')
 
 
+# the only ledger columns waste_report reads: callers can load just these (sources.load_requests(columns=...))
+WASTE_COLUMNS = ('kind', 'session_id', 'cache_write_tokens', 'started_at', 'ended_at')
+
+
 def waste_report(rows, results, threshold_tokens=20_000, rebuild_min=30_000):
     findings = []
     reads = defaultdict(list)
