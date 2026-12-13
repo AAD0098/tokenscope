@@ -164,7 +164,7 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
             raise PolicyError(f'no multiplier configured for {t!r}: cannot price it (pass --multipliers \'{{"{t}": <factor>}}\' or set it in limits.json)')
     factor = {t: price_factor(t, multipliers) for t in targets}
     rows = sorted(rows, key=lambda r: (r['started_at'] or 0, r['event_id']))
-    last, count = {}, defaultdict(int)  # session -> (previous simulated model, whether that call was moved) / main calls so far
+    last, count = {}, defaultdict(int)  # session -> (previous simulated model, was it moved, its recorded model) / main calls so far
     per, left_out, assumed, assumed_moved, priced, back = {}, 0, 0, 0, 0, 0
     totals = dict(actual=0.0, sim=[0.0, 0.0, 0.0], penalty=0.0)
     by_model = defaultdict(lambda: dict(calls=0, prompt_tokens=0, actual=0.0))
@@ -186,11 +186,11 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
         moves = target is not None and not _same(target, model)
         effective = target if moves else model
         if main and sid:  # state follows every earlier call, in the window or not; None = first call of the session
-            prev, prev_moved = last.get(sid, (None, False))
-            last[sid] = (effective, moves)
+            prev, prev_moved, prev_rec = last.get(sid, (None, False, None))
+            last[sid] = (effective, moves, model)
             # a call on a model the session was not on just before cannot read that model's cache: moving away, and moving
-            # back after a moved call. A model change that is already in the recording (neither call moved) is not charged.
-            cold = switch_penalty and ((prev is None and moves) or (prev is not None and not _same(prev, effective) and (moves or prev_moved)))
+            # back to the model a moved call left. A model change that is already in the recording is not charged.
+            cold = switch_penalty and ((prev is None and moves) or (prev is not None and not _same(prev, effective) and (moves or (prev_moved and _same(prev_rec, model)))))
         else:  # auxiliary or sessionless: nothing carries over, so a moved call starts cold
             cold = switch_penalty and moves
         if (r['started_at'] or 0) < since_ts:

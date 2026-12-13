@@ -230,3 +230,12 @@ def test_a_model_change_already_in_the_recording_is_not_charged():
     d = sim(rows, pol([dict(when=dict(kind='auxiliary'), route_to='big')]))  # matches nothing in this traffic
     assert d['calls_moved'] == 0 and d['switch_penalty_units'] == 0 and d['unmoved_calls_on_a_cold_cache'] == 0
     assert d['simulated_units'][1] == d['actual_units'] and d['change_pct'][1] == 0.0
+
+
+def test_recorded_switch_after_a_moved_call_is_not_charged():
+    rows = [row(0, 's', 'big'), row(1, 's', 'small', read=900), row(2, 's', 'small', read=900)]
+    d = sim(rows, pol([dict(when=dict(kind='main', call_index_lt=1), route_to='small')]))  # call 0 moves big -> small; the recording went to small anyway
+    assert d['switch_penalty_units'] == 0 and d['unmoved_calls_on_a_cold_cache'] == 0
+    rows = [row(0, 's', 'big'), row(1, 's', 'mid', read=900)]
+    d = sim(rows, pol([dict(when=dict(kind='main', call_index_lt=1), route_to='small')]))
+    assert d['unmoved_calls_on_a_cold_cache'] == 0  # call 1 reads mid's own cache, which moving call 0 did not touch

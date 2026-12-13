@@ -248,13 +248,16 @@ def test_default_targets_skip_models_whose_name_overlaps_the_base():
     tasks, rows = world()
     rows = [dict(r, model='big-mini' if r['model'] == 'small' else r['model']) for r in rows]
     d = cf.compare(tasks, rows, {}, {**MULT, 'big-mini': 0.5}, None, 'big-mini', BAND)
-    assert [b['target'] for b in d['targets']] == []  # `big` contains `big-mini`'s stem: overlapping names are never a target
+    assert [b['target'] for b in d['targets']] == [] and d['skipped_name_overlaps_base'] == ['big']  # overlapping names are skipped, and said so
+    assert 'skipped as default targets' in cf.render(d)
 
 
 def test_unknown_price_note_is_valid_json_and_control_chars_are_not_echoed():
     tasks, rows = world()
     b = block(cf.compare(tasks, rows, {}, {'big': 2.0}, ['small'], 'big', BAND), 'small')
-    assert '{"small": <factor>}' in b['price_note']
+    assert "'{\"small\": <factor>}'" in b['price_note']
+    evil = block(cf.compare(tasks, rows, {}, {'big': 2.0}, ["x'; echo hi; '"], 'big', BAND), "x'; echo hi; '")['price_note']
+    assert "'\"'\"'" in evil  # a single quote in a model name is shell-escaped, so it cannot end the quoted string
     d = cf.compare(tasks, rows, {}, MULT, ['small'], 'big', BAND)
     d['targets'][0]['target'] = 'sm[31mall'
     assert '' not in cf.render(d)

@@ -8,6 +8,7 @@ rate comes from the tasks it actually ran, never from an assumed rate, and is co
 
 import json
 import random
+import shlex
 import sqlite3
 import sys
 from collections import defaultdict
@@ -181,7 +182,7 @@ def _target_block(key, joined, by_key, meta, multipliers, base_key, band, strata
     if f is None or f <= 0:
         cost, cf = None, {}
         out['price_note'] = (f'no multiplier configured for {key!r}: its cost is unknown, not 1.0 '
-                             f'(pass --multipliers \'{{{json.dumps(key)}: <factor>}}\' or set it in limits.json)')
+                             f'(pass --multipliers {shlex.quote("{" + json.dumps(key) + ": <factor>}")} or set it in limits.json)')
     else:
         known = [k for k in rows if usage_known(by_key[k])]  # rowweights holds known rows only; the guard keeps it that way
         cf = {r: sum(units(by_key[k], f, r) for k in known) / n for r in (band[0], 1.0, band[1])}
@@ -230,13 +231,14 @@ def compare(tasks, rows, meta, multipliers, targets=None, base=None, band=DEFAUL
     by_key = {(r['profile'], r['event_id']): r for r in rows}
     seen = sorted({t['_model'] for t in joined} - set(MIXED))
     chosen = list(targets) if targets else [m for m in seen if not base or not _same_name(m, base)]
+    skipped = [] if targets else [m for m in seen if base and m != base and _same_name(m, base)]
     blocks = [_target_block(k, joined, by_key, meta, multipliers, base, band, strata, min_stratum, quality_target, seed, resamples)
               for k in chosen]
     meeting = [b for b in blocks if (b.get('quality') or {}).get('meets_target') == 'meets' and b.get('cost')]
     best = min(meeting, key=lambda b: b['cost']['per_task'], default=None)
     return dict(schema=SCHEMA, label=LABEL, tasks=len(cur), joined=len(joined), unjoined=len(cur) - len(joined),
                 base=base or 'every recorded task not dominated by the target', strata=strata, min_stratum=min_stratum,
-                quality_target=quality_target, models_seen=seen, mixed_tasks=sum(t['_model'] == 'mixed' for t in joined),
+                quality_target=quality_target, models_seen=seen, skipped_name_overlaps_base=skipped, mixed_tasks=sum(t['_model'] == 'mixed' for t in joined),
                 assumptions=[f'token volume band {band[0]:g}-{band[1]:g}x applied to every token part (a sensitivity range, not a measurement)',
                              'the target\'s multiplier is applied to the recorded tokens of each row; cache read/write shares are kept',
                              'recorded cost uses the same multipliers as `outcomes` (a recorded model with no multiplier counts 1.0, as elsewhere in tokenscope)',
@@ -266,6 +268,8 @@ def render(d):
     lines = [f"tokenscope counterfactual ({d['label']})",
              f"tasks {d['tasks']} (joined {d['joined']}, unjoined {d['unjoined']}, mixed-model {d['mixed_tasks']}); models seen: "
              f"{_s(', '.join(d['models_seen'])) or 'none'}; base: {_s(d['base'])}"]
+    if d['skipped_name_overlaps_base']:
+        lines.append(f"skipped as default targets because the name overlaps the base (pass --to to force): {_s(', '.join(d['skipped_name_overlaps_base']))}")
     if d['strata']:
         lines.append(f"confound adjustment: stratified by label `{_s(d['strata'])}` (target needs {d['min_stratum']}+ tasks per stratum)")
     for b in d['targets']:
