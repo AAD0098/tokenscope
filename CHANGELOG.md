@@ -10,6 +10,9 @@ Phase 2 of [ROADMAP.md](ROADMAP.md): standard plumbing.
 - Provider-independent recording: `tokenscope.sdk` (`validate`, `record`, `record_many`, `track`) and `tokenscope record [FILE|-] [--dry-run] [--home]` write `tokenscope.usage.v1` events (one JSON object per LLM call; `input_tokens` is the total prompt including cache reads and writes; unknown keys, free text and inconsistent values rejected; missing = NULL) into `<home>/tokenscope/agents/<agent>/tokenscope/ledger.sqlite3`, idempotent on `event_id`, through the unchanged `requests` table. Usage reports show agents as `agent:<name>`; Hermes-specific views (context, handoff, cachebust, experiments) leave them out; `sources.profile_dirs` gains `agents=`. Exit 0 ok, 1 some rejected, 2 not writable, 3 unreadable. See `docs/sdk.md`.
 - `tokenscope eval run SUITE | compare BASE HEAD | list`: regression eval harness. `run` executes a strictly validated JSON task suite (argv commands, optional `check`, timeouts, repeats; no shell, child output discarded), records each attempt in the outcome store (kind `eval`, labels suite/run/task/attempt/config) and writes a manifest under `<home>/tokenscope/eval/` (suite sha256, env keys with value hashes only, exit codes, times). Cost per attempt is the ledger rows inside its time window: an empty window or a row without usage is unknown, never 0 (unless the task declares `"llm": false`). `compare` refuses suites with different hashes (exit 3, `--allow-suite-change`) and reports pass rate (Newcombe 95%), cost per attempt, wall time and TTFC (bootstrap 90%) as regression / improvement / no detectable change / inconclusive; exit 1 on regression, 4 on inconclusive with `--strict`. A measured difference on this machine, not proof of causation. See `docs/eval.md`.
 
+### Fixed
+- Describe `stats`, `status`, `doctor`, `task` and `pilot-check` in `tokenscope --help`.
+
 ## [0.6.0] - 2026-12-13
 
 Phase 1 of [ROADMAP.md](ROADMAP.md): measure quality alongside cost.
