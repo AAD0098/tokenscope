@@ -706,6 +706,24 @@ def main(argv=None):
     for x in ev.choices.values():
         x.add_argument('--json', action='store_true')
         x.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    ce = commands.add_parser('compress-experiment', help='paired, order-balanced context-compression quality experiment over eval (spends quota on run)').add_subparsers(
+        dest='compress', required=True)
+    x = ce.add_parser('plan', help='print the arm/block schedule and attempt counts; runs nothing')
+    x.add_argument('file', type=Path)
+    x = ce.add_parser('run', help='run the schedule through the eval harness (exit 3 without --confirm-spend when any task calls a model)')
+    x.add_argument('file', type=Path)
+    x.add_argument('--confirm-spend', action='store_true', help='acknowledge that LLM attempts spend model quota')
+    x.add_argument('--restart', action='store_true', help='start a new generation of run ids (needs --force when manifests exist)')
+    x.add_argument('--force', action='store_true')
+    x.add_argument('--show-output', action='store_true', help='let child stdout/stderr through (never stored either way)')
+    x = ce.add_parser('report', help='per task type: quality and cost per arm, paired differences against the baseline, verdicts')
+    x.add_argument('experiment', help='experiment id')
+    x.add_argument('--resamples', type=int, default=2000)
+    x.add_argument('--seed', type=int, default=0)
+    ce.add_parser('list', help='experiments under the home with status')
+    for x in ce.choices.values():
+        x.add_argument('--json', action='store_true')
+        x.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     home_help = 'Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)'
     ig = commands.add_parser('ingest', help='ingest usage from other tools (OTLP, Claude Code) into agent ledgers').add_subparsers(dest='source', required=True)
     io_ = ig.add_parser('otlp', help='OTLP/JSON traces (GenAI spans) or logs (Claude Code events), one document or NDJSON')
@@ -765,6 +783,10 @@ def main(argv=None):
         from . import evalharness
 
         return evalharness.run(args)
+    if args.command == 'compress-experiment':
+        from . import compressexp
+
+        return compressexp.run(args)
     if args.command == 'ingest' and args.source == 'claude-code':
         from . import claudecode
 
