@@ -487,8 +487,9 @@ def test_load_requests_columns_subset_matches_full_rows(tmp_path):
     assert len(part) == len(full) > 0
     assert all(set(r) == {*cols, 'profile'} for r in part)
     assert [{k: r[k] for k in (*cols, 'profile')} for r in full] == part  # same rows, same order
-    with pytest.raises(ValueError):
-        sources.load_requests(home, columns=('started_at FROM requests; --',))
+    for bad in (('started_at FROM requests; --',), 'started_at', (), ('kind',), ('started_at', 'no_such_column')):
+        with pytest.raises(ValueError):
+            sources.load_requests(home, columns=bad)
     # waste_report reads only WASTE_COLUMNS: same findings from the narrow rows
     assert attrib.waste_report(part, []) == attrib.waste_report(full, [])
 
@@ -507,5 +508,8 @@ def test_distinctive_scans_distinct_lines_same_tokens():
     for _ in range(1500):
         t = ''.join(rng.choice(atoms) for _ in range(rng.randint(0, 60)))
         assert sorted(sources.distinctive(t)) == sorted(whole_text(t)), repr(t)
-    edge = ('ab.py\n' * 70000)[:399_997] + 'zz1234567890.py'  # token straddling the 400k cut
-    assert sorted(sources.distinctive(edge)) == sorted(whole_text(edge))
+    head = 'keep_me.py\n'  # a file name that straddles the 400,000-char cut: only its first 10 chars are kept
+    edge = head + 'x' * (399_990 - len(head) - 1) + '\n' + 'abcdefghij12345.py'
+    assert edge.index('abcdefghij12345.py') == 399_990
+    assert sources.distinctive(edge) == whole_text(edge) == ['keep_me.py']
+    assert 'abcdefghij12345.py' in sources._PATHISH.findall(edge)  # so the cut, not the patterns, dropped it

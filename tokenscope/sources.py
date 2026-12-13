@@ -64,10 +64,13 @@ def _ro(path):
 
 def load_requests(home, only=None, since=None, columns=None):
     """Successful ledger rows from all profiles, each tagged with 'profile'. `columns` (a tuple of requests-table column
-    names, always incl. started_at) keeps only those fields per row: a caller that reads a handful of fields avoids
-    holding the other ~15 for every call. Default: every column."""
-    if columns is not None and not all(re.fullmatch(r'[a-z_]+', c) for c in columns):
-        raise ValueError('columns must be plain column names')
+    names, must include started_at) keeps only those fields per row: a caller that reads a handful of fields
+    avoids holding the other ~15 for every call. A column a ledger lacks raises ValueError (it is never read as an
+    empty ledger). Default: every column."""
+    if columns is not None:
+        if (not isinstance(columns, (tuple, list)) or not columns or 'started_at' not in columns
+                or not all(isinstance(c, str) and re.fullmatch(r'[a-z_]+', c) for c in columns)):
+            raise ValueError('columns must be a non-empty tuple of plain column names including started_at')
     sel = ', '.join(columns) if columns else '*'
     rows = []
     for name, d in profile_dirs(home, only):
@@ -75,6 +78,10 @@ def load_requests(home, only=None, since=None, columns=None):
             with reader(d / 'tokenscope' / 'ledger.sqlite3') as db:
                 if db is None:
                     continue
+                if columns:
+                    have = {r[1] for r in db.execute('PRAGMA table_info(requests)')}
+                    if have and not set(columns) <= have:  # no table at all: the query below fails and the ledger is skipped
+                        raise ValueError(f"ledger of profile {name} lacks column(s): {', '.join(sorted(set(columns) - have))}")
                 q = f"SELECT {sel} FROM requests WHERE outcome = 'success' AND started_at IS NOT NULL" + (
                     ' AND started_at >= ?' if since is not None else '')
                 rows += [dict(r, profile=name) for r in db.execute(q, (since,) if since is not None else ())]
@@ -264,7 +271,7 @@ def distinctive(text, cap=5000):
     # repeated lines (logs, listings, retried output) are then scanned once instead of every time.
     lines = set(text[:400_000].split('\n'))
     found = {t.lower() for rx in (_PATHISH, _IDISH) for line in lines for t in rx.findall(line) if len(t) >= 6}
-    return sorted(found, key=len, reverse=True)[:cap]
+    return sorted(found, key=lambda t: (-len(t), t))[:cap]  # ties by name: the same tokens survive the cap every run
 
 
 _WORD = re.compile(r'[\w-]+(?:\.[\w-]+)*')
