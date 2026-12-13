@@ -51,4 +51,4 @@ With Hermes, prefix each command with `hermes` (`hermes tokenscope status`). Wit
 
 ## Still stuck
 
-Open an issue with the bug template: <https://github.com/bdaly3412/tokenscope/issues/new/choose>. Include the output of `tokenscope status` and `tokenscope doctor`, and your OS. Do not paste prompts, transcripts, ledger files or keys. Report security problems privately ([SECURITY.md](../SECURITY.md)).
+Open an issue with the bug template: <https://github.com/bdaly3412/tokenscope/issues/new/choose>. Include the output of `tokenscope status` and `tokenscope doctor`, and your OS. That output can name your home folder and profiles: replace your home path and user name with `<home>` and `<user>` before pasting. Do not paste prompts, transcripts, ledger files, API keys or tokens. Report security problems privately ([SECURITY.md](../SECURITY.md)).

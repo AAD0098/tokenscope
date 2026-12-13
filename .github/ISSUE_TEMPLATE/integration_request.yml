@@ -13,7 +13,7 @@ body:
     id: data
     attributes:
       label: Where does it record usage?
-      description: Log or transcript location, OpenTelemetry support, an API. Links to its docs help most. Do not paste real transcripts.
+      description: Log or transcript location, OpenTelemetry support, an API. Links to its docs help most. Do not paste real transcripts, API keys or tokens; redact paths and user names.
     validations:
       required: true
   - type: checkboxes

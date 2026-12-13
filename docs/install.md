@@ -10,7 +10,7 @@ TokenScope is one Python package with no runtime dependencies (standard library 
 | Your own agent or script | `pipx install git+https://github.com/bdaly3412/tokenscope` | `tokenscope record events.ndjson` ([sdk.md](sdk.md)) |
 | Just looking | `pipx install git+https://github.com/bdaly3412/tokenscope` | `tokenscope demo --out ts-demo && tokenscope profile --home ts-demo` |
 
-`uv tool install git+https://github.com/bdaly3412/tokenscope` and `pip install git+https://github.com/bdaly3412/tokenscope` (in a virtual environment) work the same way. TokenScope is not on PyPI yet.
+`uv tool install git+https://github.com/bdaly3412/tokenscope` and `pip install git+https://github.com/bdaly3412/tokenscope` (in a virtual environment) work the same way. TokenScope is not on PyPI yet. These commands install the latest `main`; to pin a version, add `@<tag-or-full-commit-SHA>` (for example `pipx install git+https://github.com/bdaly3412/tokenscope@<tag-or-full-SHA>`).
 
 ## Check it works
 
@@ -85,6 +85,6 @@ Ledgers live outside the code, so updates keep every row.
 | pipx / uv | `pipx uninstall tokenscope` / `uv tool uninstall tokenscope` | delete `<home>/tokenscope/` |
 | Hermes plugin | `hermes plugins remove tokenscope` | delete `tokenscope/` in the Hermes home and in each `profiles/<name>/` |
 
-`<home>` is the Hermes home above; when you use TokenScope without Hermes it is the same default folder, created on first write. Deleting the folder is a normal file delete, not secure erasure.
+`<home>` is the Hermes home above. Without Hermes the same folder is still used, created on first write: `%LOCALAPPDATA%\hermes` on Windows if that folder exists, otherwise `~/.hermes` (Linux, macOS, WSL). Set `TOKENSCOPE_HOME` or pass `--home` to put it elsewhere. Deleting the folder is a normal file delete, not secure erasure.
 
 Something not working? [troubleshooting.md](troubleshooting.md).

@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: TokenScope version
-      description: From `pipx list`, `pip show tokenscope` or `hermes plugins show tokenscope`.
+      description: "Run `tokenscope --version`. If that fails, `pip show tokenscope` (the Version line only). Paste only the tokenscope line; remove paths and user names."
     validations:
       required: true
   - type: input
@@ -37,5 +37,5 @@ body:
     id: output
     attributes:
       label: Relevant output
-      description: Command output or a log excerpt, with anything private removed.
+      description: "Command output or a log excerpt. Replace your home path and user name with <home> and <user> first. Remove paths, user names, project names and session ids. Never paste API keys, tokens, prompts, transcripts or ledger files."
       render: text

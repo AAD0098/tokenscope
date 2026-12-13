@@ -17,7 +17,7 @@ body:
     id: idea
     attributes:
       label: What would help?
-      description: A command, a report section, a flag. Example output is welcome.
+      description: "A command, a report section, a flag. Example output is welcome: use `tokenscope demo` output or made-up data. Remove paths, user names, project names and session ids. Never paste API keys, tokens, prompts, transcripts or ledger files."
   - type: input
     id: agent
     attributes:
