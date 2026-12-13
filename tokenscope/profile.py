@@ -385,9 +385,13 @@ def _load_outcomes(home, args, rows, meta, mult):
 def run(args):
     home = sources.hermes_home(args.home)
     source, claude_dir = getattr(args, 'source', 'hermes'), getattr(args, 'claude_dir', None)
+    if source == 'claude-code' and args.profile and CLAUDE_AGENT not in args.profile:
+        print(f'tokenscope profile: --source claude-code reports {CLAUDE_AGENT} only; drop --profile or use --source all.',
+              file=sys.stderr)
+        return 2
     only = [CLAUDE_AGENT] if source == 'claude-code' else args.profile  # usage and tool results describe one source
     if not any((d / 'tokenscope' / 'ledger.sqlite3').is_file() for _, d in sources.profile_dirs(home, only)):
-        hint = ('run `tokenscope ingest claude-code` first' if source == 'claude-code' else
+        hint = ('Run `tokenscope ingest claude-code` first' if source == 'claude-code' else
                 'Install and enable the plugin, restart Hermes, make one call')
         print(f'tokenscope profile: no ledger under {home} yet. {hint}; or pass --home <hermes home>.', file=sys.stderr)
         return 3

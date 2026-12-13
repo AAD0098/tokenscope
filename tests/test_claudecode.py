@@ -394,3 +394,91 @@ def test_profile_collect_results_sources(tmp_path):
     assert len(profile.collect_results(home, None, None, 'claude-code', proj)) == 1
     assert len(profile.collect_results(home, None, None, 'all', proj)) == 1
     assert profile.collect_results(home, ['coder'], None, 'all', proj) == []  # --profile leaves agent:claude-code out
+
+
+def _hermes_home(home):
+    """A Hermes default-profile ledger row plus a state.db with a big read_file result, beside any Claude ledger."""
+    from tokenscope.core import record
+
+    record(home / 'tokenscope' / 'ledger.sqlite3', 'post_api_request',
+           {'api_request_id': 'h1', 'session_id': 'hermes-sess', 'started_at': time.time() - 60, 'ended_at': time.time() - 59,
+            'usage': {'input_tokens': 50, 'output_tokens': 5, 'prompt_tokens': 50}, 'provider': 'p'})
+    rd = json.dumps([{'id': 'h1', 'function': {'name': 'hermes_only_tool', 'arguments': '{}'}}])
+    with sqlite3.connect(home / 'state.db') as c:
+        c.execute('CREATE TABLE sessions (id, model, cwd, git_repo_root, parent_session_id)')
+        c.execute('CREATE TABLE messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp,'
+                  ' active INTEGER DEFAULT 1, id INTEGER PRIMARY KEY AUTOINCREMENT)')
+        c.executemany('INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp)'
+                      ' VALUES (?,?,?,?,?,?,?)', [('hermes-sess', 'assistant', '', None, rd, None, time.time() - 60),
+                                                  ('hermes-sess', 'tool', 'z' * 4000, 'h1', None, 'hermes_only_tool', time.time() - 59)])
+
+
+def _cc_home(tmp_path, bash=False):
+    calls = [use('a', 'Read', file_path=f'/{SECRET}/a.py'), use('b', 'Read', file_path=f'/{SECRET}/a.py')]
+    if bash:
+        calls.append(use('c', 'Bash', command=f'cat /{SECRET}/x'))
+    lines = [asst(0, 'm1', 'r1', calls), result(1, 'a', 'x' * 400), result(2, 'b', 'x' * 400)]
+    if bash:
+        lines.append(result(2, 'c', 'out'))
+    proj = write(tmp_path, [*lines, asst(3, 'm2', 'r2')])
+    home = tmp_path / 'h'
+    claudecode.ingest(proj, home)
+    return proj, home
+
+
+def test_profile_source_claude_code_excludes_hermes_rows_and_results(tmp_path, capsys):  # review 1
+    from tokenscope import profile
+
+    proj, home = _cc_home(tmp_path)
+    _hermes_home(home)
+    assert main(['profile', '--source', 'hermes', '--home', str(home), '--json']) == 0
+    assert 'hermes_only_tool' in json.dumps(json.loads(capsys.readouterr().out)['consumers'])  # the fixture is visible
+    assert main(['profile', '--source', 'claude-code', '--claude-dir', str(proj), '--home', str(home), '--json']) == 0
+    d = json.loads(capsys.readouterr().out)
+    assert d['profiles'] == ['agent:claude-code'] and d['calls'] == 2
+    assert 'hermes_only_tool' not in json.dumps(d['consumers'])
+    res = profile.collect_results(home, ['agent:claude-code'], None, 'all', proj)
+    assert res and {r['tool'] for r in res} == {'Read'}
+
+
+def test_profile_source_claude_code_rejects_conflicting_profile(tmp_path, capsys):  # review 2
+    proj, home = _cc_home(tmp_path)
+    base = ['profile', '--source', 'claude-code', '--claude-dir', str(proj), '--home', str(home)]
+    assert main([*base, '--profile', 'coder']) == 2
+    assert 'agent:claude-code only' in capsys.readouterr().err
+    assert main([*base, '--profile', 'agent:claude-code']) == 0  # naming the agent is fine
+
+
+def test_profile_claude_code_commands_never_print_paths_or_commands(tmp_path, capsys):  # review 3 + 4
+    proj, home = _cc_home(tmp_path, bash=True)
+    base = ['profile', '--source', 'claude-code', '--claude-dir', str(proj), '--home', str(home)]
+    outs = []
+    for extra in ([], ['--json']):
+        assert main([*base, *extra]) == 0
+        outs.append(capsys.readouterr().out)
+    sid8 = sources_sid8(SID)
+    assert main([*base, '--session', sid8]) == 0
+    timeline = capsys.readouterr().out
+    assert main([*base, '--session', sid8, '--json']) == 0
+    sj = capsys.readouterr().out
+    outs += [timeline, sj]
+    for o in outs:
+        assert SECRET not in o and f'cat /{SECRET}' not in o
+    tools = {t['tool'] for c in json.loads(sj)['timeline'] for t in c['tools']}
+    assert 'Read' in tools  # tool results land between the calls: the transcript session id matches the ledger's
+
+
+def test_profile_source_all_without_claude_dir(tmp_path, capsys):  # review 5
+    home = tmp_path / 'h'
+    _hermes_home(home)
+    cmd = ['profile', '--home', str(home), '--json']
+    assert main(cmd) == 0
+    plain = json.loads(capsys.readouterr().out)
+    assert main([*cmd, '--source', 'all', '--claude-dir', str(tmp_path / 'nope')]) == 0
+    assert json.loads(capsys.readouterr().out)['consumers'] == plain['consumers']
+
+
+def sources_sid8(sid):
+    from tokenscope import sources
+
+    return sources.sid8(sid)
