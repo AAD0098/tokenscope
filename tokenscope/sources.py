@@ -251,7 +251,9 @@ def command_family(command, depth=0):
     """Family of a shell command from a fixed allow-list (FAMILIES); every other first word is 'other', so a secret
     pasted as a command can never become a label. Skips separators (&& || ; |), `cd X`, VAR=val, shell keywords and
     sudo/env/nohup wrappers, unwraps `bash -c '...'` / `powershell -Command '...'`; a loop with no command is
-    'shell loop'. Only the family is ever kept."""
+    'shell loop'. Only the family is ever returned or stored; the raw text of up to 2,048 recent commands (each at most
+    4,000 characters) sits in an in-process LRU for the life of the process, so do not call this from a long-running
+    server without `_family_of.cache_clear()`."""
     if not isinstance(command, str):
         return 'other'
     return _family_of(command, depth) if len(command) <= _MEMO_MAX_LEN else _lex_family(command, depth)

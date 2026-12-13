@@ -543,7 +543,8 @@ def test_command_family_cache_matches_uncached_lexing():
         assert sources.command_family(c) == want, c
     assert sources._family_of.cache_info().hits > 0
     assert sources._family_of.cache_info().currsize <= sources._family_of.cache_info().maxsize
-    big = 'git ' + 'a ' * 3000  # over _MEMO_MAX_LEN: lexed every time, never pinned in the cache
-    before = sources._family_of.cache_info().currsize
-    sources.command_family(big)
-    assert sources._family_of.cache_info().currsize == before
+    big = 'git ' + 'b ' * 3000  # over _MEMO_MAX_LEN and not used above: lexed every time, never pinned in the cache
+    before = sources._family_of.cache_info()
+    assert sources.command_family(big) == 'git' and sources.command_family(big) == 'git'
+    after = sources._family_of.cache_info()
+    assert (after.currsize, after.misses, after.hits) == (before.currsize, before.misses, before.hits)

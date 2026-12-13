@@ -12,7 +12,7 @@ It is **observe-only**. It never changes a response, a route or a setting, it ma
 
 ![tokenscope profile on the synthetic demo home](docs/img/demo.svg)
 
-*Real output of `tokenscope demo` and `tokenscope profile` on the built-in synthetic home (no personal data).*
+*Real output (truncated to fit) of `tokenscope demo` and `tokenscope profile` on the built-in synthetic home (no personal data).*
 
 [![tests](https://github.com/bdaly3412/tokenscope/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/bdaly3412/tokenscope/actions/workflows/tests.yml) [![Release](https://img.shields.io/github/v/release/bdaly3412/tokenscope)](https://github.com/bdaly3412/tokenscope/releases/latest) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/bdaly3412/tokenscope/badge)](https://scorecard.dev/viewer/?uri=github.com/bdaly3412/tokenscope) [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE) ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue) ![Hermes v1.0+](https://img.shields.io/badge/Hermes-v1.0%2B-6b4fbb) ![No dependencies](https://img.shields.io/badge/dependencies-none-brightgreen)
 

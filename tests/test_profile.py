@@ -211,20 +211,34 @@ def test_cli_session_straddling_window_is_not_truncated(tmp_path, capsys, monkey
 
 
 def test_profile_reads_only_its_columns_with_identical_output(tmp_path, capsys, monkeypatch):
-    """profile loads a column subset; the report must equal the one built from every ledger column (aggregate, session,
-    and with the outcome join), so a field the report starts reading cannot silently turn into a missing key."""
+    """profile loads a column subset. Every key the report reads from a ledger row (aggregate, session, and the outcome
+    join the demo's outcomes.jsonl feeds) must be one of COLUMNS or the loader's own 'profile' tag, whether it is read
+    with [], get or `in`; and the output must equal the one built from every column."""
+    import sqlite3
     from tokenscope import sources
     out = tmp_path / 'h'
     assert main(['demo', '--out', str(out), '--now', '1780000000', '--days', '3']) == 0
     monkeypatch.setattr(profile.time, 'time', lambda: 1780000000 + 3600)
-    seen = []
+    accessed, full = set(), [False]
     real = sources.load_requests
 
-    def spy(home, only=None, since=None, columns=None):
-        seen.append(columns)
-        return real(home, only, since, columns=columns if monkeypatch_full[0] else None)
+    class Rec(dict):  # records every key a consumer looks at, including .get() fallbacks that would hide a missing column
+        def __getitem__(self, k):
+            accessed.add(k)
+            return dict.__getitem__(self, k)
 
-    monkeypatch_full = [True]
+        def get(self, k, *default):
+            accessed.add(k)
+            return dict.get(self, k, *default)
+
+        def __contains__(self, k):
+            accessed.add(k)
+            return dict.__contains__(self, k)
+
+    def spy(home, only=None, since=None, columns=None):
+        assert full[0] or columns == profile.COLUMNS
+        return [Rec(r) for r in real(home, only, since, columns=None if full[0] else columns)]
+
     monkeypatch.setattr(profile.sources, 'load_requests', spy)
 
     def run(*argv):
@@ -232,14 +246,15 @@ def test_profile_reads_only_its_columns_with_identical_output(tmp_path, capsys, 
         assert main(['profile', '--home', str(out), '--json', *argv]) == 0
         return json.loads(capsys.readouterr().out)
 
-    import sqlite3
     with sqlite3.connect(out / 'tokenscope' / 'ledger.sqlite3') as db:
         sid = db.execute('SELECT session_id FROM requests GROUP BY session_id ORDER BY COUNT(*) DESC LIMIT 1').fetchone()[0]
+        schema = {r[1] for r in db.execute('PRAGMA table_info(requests)')}
+    assert set(profile.COLUMNS) <= schema
+    aggregate = run('--days', '5')
+    assert aggregate['outcomes']['available'], 'the demo outcomes must reach the join'
     for argv in (('--days', '5'), ('--days', '5', '--session', sid8(sid))):
-        monkeypatch_full[0] = True
-        subset = run(*argv)
-        assert seen[-1] == profile.COLUMNS
-        monkeypatch_full[0] = False
-        assert run(*argv) == subset
-    assert set(profile.COLUMNS) <= {'event_id', 'kind', 'session_id', 'model', 'started_at', 'ended_at', 'input_tokens',
-                                    'output_tokens', 'cached_input_tokens', 'cache_write_tokens'}
+        full[0] = True
+        wide = run(*argv)
+        full[0] = False
+        assert run(*argv) == wide
+    assert accessed <= set(profile.COLUMNS) | {'profile'}, accessed - set(profile.COLUMNS)

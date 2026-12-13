@@ -23,17 +23,17 @@ Memory stays roughly flat as data grows because transcripts are streamed line by
 
 ## Where the time goes
 
-`tools`, `waste` and `profile` need the size of every tool result plus, for results over 20,000 tokens, a scan for identifiers that later turns mention (the "unreferenced" test). That scan reads the result text once and is bounded at 400,000 characters per result. It is now skipped for results outside the requested window, which is why a 7-day `profile` is much faster than a 365-day `waste`. Each distinct line is scanned once, so repeated lines cost nothing: the demo's tool output is highly repetitive, so expect the saving on real output to be smaller. `waste` also loads only the five ledger columns it reads, not every column of every call; `profile` loads the ten it reads (memory only: on a 7-day window its time is dominated by the tool results, not the ledger). The family of each shell command is worked out once per distinct command text (an LRU of 2,048 texts up to 4,000 characters): on a real home, parsing commands was the largest single cost of `waste` and `tools`.
+`tools`, `waste` and `profile` need the size of every tool result plus, for results over 20,000 tokens, a scan for identifiers that later turns mention (the "unreferenced" test). That scan reads the result text once and is bounded at 400,000 characters per result. It is now skipped for results outside the requested window, which is why a 7-day `profile` is much faster than a 365-day `waste`. Each distinct line is scanned once, so repeated lines cost nothing: the demo's tool output is highly repetitive, so expect the saving on real output to be smaller. `waste` also loads only the five ledger columns it reads, not every column of every call; `profile` loads the ten it reads (a memory saving only: the time gain of `profile` comes from the command cache). The family of each shell command is worked out once per distinct command text (an LRU of 2,048 texts up to 4,000 characters): a `cProfile` run of `waste` on a real home showed shell-command parsing (`shlex`) as about 80% of the run.
 
 ### A real home
 
-The synthetic figures above flatter the identifier scan, because the demo's output is repetitive. The same commands on the author's own Hermes home (30 days, a 639 MB `state.db`, real tool output, warm disk cache) took:
+The synthetic figures above flatter the identifier scan, because the demo's output is repetitive. The same commands on the author's own Hermes home (30 days, a 639 MB `state.db`, real tool output), median of three warm runs each with `scripts/bench_cli.py`, before and after this change, took:
 
 | Command | Before | After |
 | --- | --- | --- |
 | `waste --days 30` | 3.7 s, 72 MB | 2.7 s, 74 MB |
-| `tools --days 30` | about 3.6 s, 67 MB | 2.7 s, 69 MB |
-| `profile --days 30` | 2.9 s, 91 MB | 3.1 s, 80 MB |
+| `tools --days 30` | 3.6 s, 67 MB | 2.7 s, 69 MB |
+| `profile --days 30` | 3.9 s, 89 MB | 2.9 s, 80 MB |
 
 A first, cold-cache run of `waste` took 9 s: disk reads, not parsing. Treat the synthetic table as a lower bound on what a real home costs, and the real-home table as one data point, not a guarantee.
 
