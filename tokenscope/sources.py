@@ -32,9 +32,28 @@ def hermes_home(arg=None):
     return Path.home() / '.hermes'  # Linux, macOS, WSL
 
 
-def profile_dirs(home, only=None):
-    """[(profile name, dir)]: 'default' is the home itself; others live in home/profiles/<name>."""
+AGENTS_DIR = ('tokenscope', 'agents')  # <home>/tokenscope/agents/<agent>/ is shaped like a profile dir (docs/sdk.md)
+AGENT_NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}', re.ASCII)
+WINDOWS_RESERVED = frozenset({'con', 'prn', 'aux', 'nul', *(f'{d}{i}' for d in ('com', 'lpt') for i in range(1, 10))})
+
+
+def valid_agent(name):
+    """An SDK agent name: a Hermes-style profile id that is also a safe directory name on Windows."""
+    return type(name) is str and AGENT_NAME.fullmatch(name) is not None and name not in WINDOWS_RESERVED
+
+
+def agent_dir(home, agent):
+    return Path(home).joinpath(*AGENTS_DIR, agent)
+
+
+def profile_dirs(home, only=None, agents=True):
+    """[(profile name, dir)]: 'default' is the home itself; others live in home/profiles/<name>. With `agents`,
+    SDK agents follow as 'agent:<name>' (a colon cannot occur in a Hermes profile name). Hermes-specific callers
+    (state.db, config, chat context) pass agents=False."""
     out = [('default', home)] + [(p.name, p) for p in sorted((home / 'profiles').glob('*')) if p.is_dir()]
+    if agents:
+        out += [(f'agent:{p.name}', p) for p in sorted(home.joinpath(*AGENTS_DIR).glob('*'))
+                if p.is_dir() and valid_agent(p.name)]
     return [(n, d) for n, d in out if not (d / 'tokenscope' / EXCLUDE_MARKER).exists() and (not only or n in only)]
 
 
@@ -102,7 +121,7 @@ def ledger_start(home, only=None):
 def latest_main_by_profile(home, only=None):
     """[row]: the most recent successful main-call row of each profile (SQL ORDER BY/LIMIT), tagged with 'profile'."""
     out = []
-    for name, d in profile_dirs(home, only):
+    for name, d in profile_dirs(home, only, agents=False):
         try:
             with reader(d / 'tokenscope' / 'ledger.sqlite3') as db:
                 if db is None:
@@ -122,7 +141,7 @@ def latest_main(home, only=None):
 
 
 def _each_state(home, only=None):
-    for name, d in profile_dirs(home, only):
+    for name, d in profile_dirs(home, only, agents=False):
         p = d / 'state.db'
         if p.exists():
             try:

@@ -226,6 +226,69 @@ def _experiment(args, parser):
     return 0
 
 
+def _read_events(path):
+    """[(line number, event or error reason)] from NDJSON or one (possibly multi-line) JSON object. OSError and
+    UnicodeDecodeError propagate: the caller treats them as unreadable input."""
+    text = sys.stdin.read() if path in (None, '-') else Path(path).read_text(encoding='utf-8')
+    text = text.removeprefix('\ufeff')  # a BOM (common from Windows tools) is not part of line 1
+    try:
+        whole = json.loads(text)
+    except (ValueError, RecursionError):
+        whole = None
+    if type(whole) is dict:
+        return [(1, whole)]
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.strip():
+            try:
+                out.append((n, json.loads(line)))
+            except (ValueError, RecursionError):
+                out.append((n, ValueError('invalid JSON')))
+    return out
+
+
+def _record(args):
+    """Exit 0 all ok, 1 some rejected, 2 ledger not writable, 3 unreadable input. Prints counts and reasons only."""
+    from . import sdk
+
+    if args.file in (None, '-') and (sys.stdin is None or sys.stdin.isatty()):
+        print('tokenscope record: give a file, or pipe events on stdin', file=sys.stderr)
+        return 3
+    try:
+        items = _read_events(args.file)
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f'tokenscope record: cannot read input: {type(exc).__name__}', file=sys.stderr)
+        return 3
+    events = [e for _, e in items if not isinstance(e, ValueError)]
+    lines = [n for n, e in items if not isinstance(e, ValueError)]
+    rejected = [(n, str(e)) for n, e in items if isinstance(e, ValueError)]
+    try:
+        if args.dry_run:
+            written, bad = 0, []
+            for i, event in enumerate(events):
+                try:
+                    sdk.validate(event)
+                except ValueError as exc:
+                    bad.append((i, str(exc)))
+        else:
+            written, bad = sdk.record_many(events, args.home)
+    except (OSError, sqlite3.Error) as exc:
+        print(f'tokenscope record: could not write ledger: {type(exc).__name__}', file=sys.stderr)
+        return 2
+    except ValueError as exc:  # an invalid TOKENSCOPE_MAX_BYTES / TOKENSCOPE_RETENTION_SECONDS setting
+        print(f'tokenscope record: {exc}', file=sys.stderr)
+        return 3
+    rejected = sorted(rejected + [(lines[i], reason) for i, reason in bad])
+    valid = len(events) - len(bad)
+    print(f"{'valid' if args.dry_run else 'written'} {valid if args.dry_run else written}, "
+          f"duplicates {0 if args.dry_run else valid - written}, rejected {len(rejected)}")
+    for n, reason in rejected[:5]:
+        print(f'  line {n}: {reason}')
+    if len(rejected) > 5:
+        print(f'  ... {len(rejected) - 5} more')
+    return int(bool(rejected))
+
+
 def _positive(text):
     try:
         value = float(text)
@@ -512,6 +575,10 @@ def main(argv=None):
         o.add_argument('--replace', action='store_true', help='overwrite an existing id (exit 2 without it)')
         if name == 'run':
             o.add_argument('cmd', nargs=argparse.REMAINDER, help='-- CMD [ARGS...]')
+    rc = commands.add_parser('record', help='record tokenscope.usage.v1 events (NDJSON or one JSON object) from any agent')
+    rc.add_argument('file', nargs='?', help='file of events, or - / omitted for stdin')
+    rc.add_argument('--dry-run', action='store_true', help='validate only; write nothing')
+    rc.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     pc = commands.add_parser('pilot-check')
     pc.add_argument('--state-db', type=Path, required=True)
     pc.add_argument('--ledger', type=Path, action='append', required=True,
@@ -541,6 +608,8 @@ def main(argv=None):
         report = check(args.state_db, args.ledger, args.session, args.day, params, since=args.since)
         print(json.dumps(report, indent=2))
         return EXIT_CODES[report['verdict']]
+    if args.command == 'record':
+        return _record(args)
     if args.command == 'outcome':
         from . import outcomes
 

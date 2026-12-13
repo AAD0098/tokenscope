@@ -121,7 +121,7 @@ def start(path, name, lever, from_text, profiles, note, home, now=None):
     key, _, want = lever.partition('=')
     key = key.rsplit('.', 1)[-1]  # compression.threshold_tokens -> threshold_tokens
     profiles = profiles or ['default']
-    dirs = dict(sources.profile_dirs(Path(home)))
+    dirs = dict(sources.profile_dirs(Path(home), agents=False))
     snap = {p: config_snapshot(dirs[p]) if p in dirs else dict.fromkeys(LEVER_KEYS) for p in profiles}
     exp = dict(name=name, lever=key, expected=float(want) if want else None, profiles=profiles, note=note or '',
                started_at=parse_time(from_text, now), created_at=now, stopped_at=None, config_at_start=snap)
@@ -269,7 +269,7 @@ def _compare_profiles(rows, meta, mult, profiles, windows):
 
 
 def config_warnings(exp, home):
-    dirs, out = dict(sources.profile_dirs(Path(home))), []
+    dirs, out = dict(sources.profile_dirs(Path(home), agents=False)), []
     for p in exp['profiles']:
         then, now = exp['config_at_start'].get(p, {}), config_snapshot(dirs[p]) if p in dirs else dict.fromkeys(LEVER_KEYS)
         k = exp['lever']

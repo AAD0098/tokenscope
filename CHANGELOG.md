@@ -4,6 +4,11 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+Phase 2 of [ROADMAP.md](ROADMAP.md): standard plumbing.
+
+### Added
+- Provider-independent recording: `tokenscope.sdk` (`validate`, `record`, `record_many`, `track`) and `tokenscope record [FILE|-] [--dry-run] [--home]` write `tokenscope.usage.v1` events (one JSON object per LLM call; `input_tokens` is the total prompt including cache reads and writes; unknown keys, free text and inconsistent values rejected; missing = NULL) into `<home>/tokenscope/agents/<agent>/tokenscope/ledger.sqlite3`, idempotent on `event_id`, through the unchanged `requests` table. Usage reports show agents as `agent:<name>`; Hermes-specific views (context, handoff, cachebust, experiments) leave them out; `sources.profile_dirs` gains `agents=`. Exit 0 ok, 1 some rejected, 2 not writable, 3 unreadable. See `docs/sdk.md`.
+
 ## [0.6.0] - 2026-12-13
 
 Phase 1 of [ROADMAP.md](ROADMAP.md): measure quality alongside cost.
