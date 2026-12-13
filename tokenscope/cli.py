@@ -579,6 +579,22 @@ def main(argv=None):
     rc.add_argument('file', nargs='?', help='file of events, or - / omitted for stdin')
     rc.add_argument('--dry-run', action='store_true', help='validate only; write nothing')
     rc.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    ev = commands.add_parser('eval', help='regression eval harness: run a task suite, compare two runs (exit 1 on regression)').add_subparsers(
+        dest='eval', required=True)
+    x = ev.add_parser('run', help='run a suite file; records outcomes and a manifest under <home>/tokenscope/eval')
+    x.add_argument('suite', type=Path)
+    x.add_argument('--label', help='configuration label (default: config.label of the suite)')
+    x.add_argument('--run-id', help='run id (default <UTC time>-<6 hex>)')
+    x.add_argument('--show-output', action='store_true', help='let child stdout/stderr through (never stored either way)')
+    x = ev.add_parser('compare', help='BASE and HEAD are run ids or manifest paths: exit 0 ok, 1 regression, 3 error, 4 inconclusive with --strict')
+    x.add_argument('base')
+    x.add_argument('head')
+    x.add_argument('--strict', action='store_true', help='exit 4 when nothing regressed but a metric is inconclusive')
+    x.add_argument('--allow-suite-change', action='store_true', help='compare runs whose suite hashes differ')
+    ev.add_parser('list', help='eval runs: suite, label, attempts, passes')
+    for x in ev.choices.values():
+        x.add_argument('--json', action='store_true')
+        x.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     pc = commands.add_parser('pilot-check')
     pc.add_argument('--state-db', type=Path, required=True)
     pc.add_argument('--ledger', type=Path, action='append', required=True,
@@ -610,6 +626,10 @@ def main(argv=None):
         return EXIT_CODES[report['verdict']]
     if args.command == 'record':
         return _record(args)
+    if args.command == 'eval':
+        from . import evalharness
+
+        return evalharness.run(args)
     if args.command == 'outcome':
         from . import outcomes
 

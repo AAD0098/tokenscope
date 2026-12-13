@@ -113,6 +113,7 @@ All commands are read-only and cover every profile. Add `--json` for machine-rea
 | `hermes tokenscope check` | Budget gate for CI/cron: exits 1 on a breach of your limits, 4 on unknown with `--strict` ([docs/outcomes.md](docs/outcomes.md)) |
 | `hermes tokenscope budgets suggest\|show` | Propose a `budgets.json` for `check` from your own history (`--write` is the only write, never overwrites without `--force`), or show the current one ([docs/outcomes.md](docs/outcomes.md)) |
 | `hermes tokenscope outcomes` | Join pass/fail results (JSONL, JUnit, promptfoo, or the outcome store) to weighted cost per verified success and per quality point, with intervals and sample sizes; `--group-by model\|profile\|kind\|label:KEY` |
+| `hermes tokenscope eval run\|compare\|list` | Run a task suite against one configuration, then compare two runs on pass rate, cost, wall time and TTFC with intervals; exits 1 on regression, 4 on inconclusive with `--strict` ([docs/eval.md](docs/eval.md)) |
 | `hermes tokenscope status` / `doctor` | Is the ledger healthy? Any rows dropped? |
 | `hermes tokenscope help` | Everything else (experiments, what-if simulation, pilot check) |
 
