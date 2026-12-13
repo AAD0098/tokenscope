@@ -212,7 +212,7 @@ def test_cli_session_straddling_window_is_not_truncated(tmp_path, capsys, monkey
 
 def test_profile_reads_only_its_columns_with_identical_output(tmp_path, capsys, monkeypatch):
     """profile loads a column subset. Every key the report reads from a ledger row (aggregate, session, and the outcome
-    join the demo's outcomes.jsonl feeds) must be one of COLUMNS or the loader's own 'profile' tag, whether it is read
+    join the demo's outcomes.jsonl feeds, aggregate run only: session mode has no outcomes block) must be one of COLUMNS or the loader's own 'profile' tag, whether it is read
     with [], get or `in`; and the output must equal the one built from every column."""
     import sqlite3
     from tokenscope import sources
@@ -234,6 +234,11 @@ def test_profile_reads_only_its_columns_with_identical_output(tmp_path, capsys, 
         def __contains__(self, k):
             accessed.add(k)
             return dict.__contains__(self, k)
+
+        def _unrecorded(self, *a, **k):  # any whole-row access would hide which columns are read: surface it
+            raise AssertionError('profile read a ledger row as a whole; record the keys it needs in COLUMNS and extend Rec')
+
+        keys = items = values = copy = __iter__ = _unrecorded
 
     def spy(home, only=None, since=None, columns=None):
         assert full[0] or columns == profile.COLUMNS
@@ -258,3 +263,4 @@ def test_profile_reads_only_its_columns_with_identical_output(tmp_path, capsys, 
         full[0] = False
         assert run(*argv) == wide
     assert accessed <= set(profile.COLUMNS) | {'profile'}, accessed - set(profile.COLUMNS)
+    assert {'session_id', 'started_at', 'input_tokens', 'output_tokens', 'event_id', 'profile'} <= accessed  # the recorder saw real reads

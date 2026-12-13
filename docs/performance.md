@@ -27,13 +27,13 @@ Memory stays roughly flat as data grows because transcripts are streamed line by
 
 ### A real home
 
-The synthetic figures above flatter the identifier scan, because the demo's output is repetitive. The same commands on the author's own Hermes home (30 days, a 639 MB `state.db`, real tool output), median of three warm runs each with `scripts/bench_cli.py`, before and after this change, took:
+The synthetic figures above flatter the identifier scan, because the demo's output is repetitive. The same commands on the author's own Hermes home (30 days, a 639 MB `state.db`, real tool output), median (and range) of three warm runs each with `scripts/bench_cli.py`, before and after this change, took:
 
 | Command | Before | After |
 | --- | --- | --- |
-| `waste --days 30` | 3.7 s, 72 MB | 2.7 s, 74 MB |
-| `tools --days 30` | 3.6 s, 67 MB | 2.7 s, 69 MB |
-| `profile --days 30` | 3.9 s, 89 MB | 2.9 s, 80 MB |
+| `waste --days 30` | 3.7 s (3.68 to 3.74), 72 MB | 2.7 s (2.68 to 2.72), 74 MB |
+| `tools --days 30` | 3.6 s (3.58 to 3.62), 67 MB | 2.7 s (2.71 to 2.78), 69 MB |
+| `profile --days 30` | 3.9 s (3.85 to 3.87), 89 MB | 2.9 s (2.85 to 2.95), 80 MB |
 
 A first, cold-cache run of `waste` took 9 s: disk reads, not parsing. Treat the synthetic table as a lower bound on what a real home costs, and the real-home table as one data point, not a guarantee.
 
