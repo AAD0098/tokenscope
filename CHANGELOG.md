@@ -4,7 +4,9 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
-Phase 2 of [ROADMAP.md](ROADMAP.md): standard plumbing, and the first two Phase 3 items.
+## [0.7.0] - 2026-12-13
+
+Phase 2 of [ROADMAP.md](ROADMAP.md): standard plumbing, and the first two Phase 3 items (offline only).
 
 ### Added
 - `tokenscope counterfactual [--to MODEL ...] [--from MODEL] [--strata KEY] [--quality-target P] [--token-ratio LOW,HIGH] [--json]`: offline estimate of what recorded, outcome-tagged tasks would have cost on another model. Re-prices each task's recorded tokens at the target's multiplier inside a token-volume sensitivity band; the target's quality is only its observed pass rate on its own tasks (Wilson and Newcombe intervals, never assumed); prints cost per verified success as a range, the break-even pass rate, the listed confounds, and optional direct standardisation over an outcome label. A target with no multiplier is unknown, never 1.0; a target with no recorded tasks gives cost only. Read-only; `schema: tokenscope.counterfactual.v1`. See `docs/counterfactual.md`.
@@ -131,7 +133,8 @@ First public, self-installable release.
 
 - Observe-only ledger, reporting CLI, dashboard tab, desktop tab and context alert, validated in a three-day live pilot (2,214 of 2,214 calls captured). Manual-copy install only.
 
-[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.7.0
 [0.6.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.6.0
 [0.5.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.5.0
 [0.4.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.4.0
