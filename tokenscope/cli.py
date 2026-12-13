@@ -406,9 +406,31 @@ def _left_out(n):
     return f' ({n:,} calls with unknown usage left out)' if n else ''
 
 
+def _version():
+    """Installed package version, or the version: line of plugin.yaml beside the package.
+
+    A Hermes plugin folder is not an installed distribution, so importlib.metadata
+    raises PackageNotFoundError there and the manifest is the only source.
+    """
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+        return version('tokenscope')
+    except (ImportError, PackageNotFoundError):
+        pass
+    manifest = Path(__file__).resolve().parent.parent / 'plugin.yaml'
+    try:
+        for line in manifest.read_text(encoding='utf-8').splitlines():
+            if line.startswith('version:'):
+                return line.split(':', 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return 'unknown'
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='tokenscope')
     parser.add_argument('--db', type=Path, help='override profile ledger path')
+    parser.add_argument('--version', action='version', version=f'tokenscope {_version()}')
     commands = parser.add_subparsers(dest='command', required=True)
     for name, help_text in (
         ('stats', 'summarize recorded token usage'),
