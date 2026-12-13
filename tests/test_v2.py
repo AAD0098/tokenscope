@@ -531,3 +531,20 @@ def test_distinctive_cap_ties_are_deterministic():
     a = sources.distinctive(' '.join(tokens), cap=5)
     b = sources.distinctive(' '.join(reversed(tokens)), cap=5)
     assert a == b == tokens[:5]
+
+
+def test_command_family_cache_matches_uncached_lexing():
+    from tokenscope import sources
+    cmds = ['git status', 'git status', "echo 'unbalanced", "bash -c 'pytest -q'", 'cd x && npm test', 'FOO=1 python a.py',
+            'for f in *; do echo $f; done', 'sudo', '', 'x' * 5000, 'git ' + 'a ' * 3000, r'C:\tools\git.exe log', None, 42]
+    sources._family_of.cache_clear()
+    for c in cmds * 2:  # second pass is served from the cache
+        want = sources._lex_family(c, 0) if isinstance(c, str) else 'other'
+        assert sources.command_family(c) == want, c
+    assert sources._family_of.cache_info().hits > 0
+    assert sources._family_of.cache_info().currsize <= sources._family_of.cache_info().maxsize
+    big = 'git ' + 'b ' * 3000  # over _MEMO_MAX_LEN and not used above: lexed every time, never pinned in the cache
+    before = sources._family_of.cache_info()
+    assert sources.command_family(big) == 'git' and sources.command_family(big) == 'git'
+    after = sources._family_of.cache_info()
+    assert (after.currsize, after.misses, after.hits) == (before.currsize, before.misses, before.hits)

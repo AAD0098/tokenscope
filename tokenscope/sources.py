@@ -1,5 +1,6 @@
 """Read-only loaders over every Hermes profile (ledgers + state.db). Fail soft; never emits prompts or replies."""
 
+import functools
 import hashlib
 import itertools
 import json
@@ -250,9 +251,18 @@ def command_family(command, depth=0):
     """Family of a shell command from a fixed allow-list (FAMILIES); every other first word is 'other', so a secret
     pasted as a command can never become a label. Skips separators (&& || ; |), `cd X`, VAR=val, shell keywords and
     sudo/env/nohup wrappers, unwraps `bash -c '...'` / `powershell -Command '...'`; a loop with no command is
-    'shell loop'. Only the family is ever kept."""
+    'shell loop'. Only the family is ever returned or stored; the raw text of up to 2,048 recent commands (each at most
+    4,000 characters) sits in an in-process LRU for the life of the process, so do not call this from a long-running
+    server without `_family_of.cache_clear()`."""
     if not isinstance(command, str):
         return 'other'
+    return _family_of(command, depth) if len(command) <= _MEMO_MAX_LEN else _lex_family(command, depth)
+
+
+_MEMO_MAX_LEN = 4000  # longer commands are rare and one-off; caching them would only pin memory
+
+
+def _lex_family(command, depth):
     lex = shlex.shlex(command, posix=True, punctuation_chars=True)
     lex.escape = ''  # keep Windows backslashes
     lex.wordchars += r':\$%@,+'  # drive letters, paths, $VARs
@@ -260,6 +270,10 @@ def command_family(command, depth=0):
         return _family(list(lex), depth)
     except ValueError:
         return 'other'
+
+
+# the same command text recurs (agents re-run `git status`, `pytest`...); a result is a pure function of (text, depth)
+_family_of = functools.lru_cache(maxsize=2048)(_lex_family)
 
 
 _PATHISH = re.compile(r'\b[\w-]{1,60}\.[A-Za-z]{1,6}\b')   # file-name-like tokens (basenames only)

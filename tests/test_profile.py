@@ -208,3 +208,59 @@ def test_cli_session_straddling_window_is_not_truncated(tmp_path, capsys, monkey
     assert main(['profile', '--home', str(out), '--days', '1', '--session', sid8(sid), '--json']) == 0
     assert json.loads(capsys.readouterr().out)['totals']['calls'] == n  # all calls, though some precede the window
     assert seen['calls'] > 0
+
+
+def test_profile_reads_only_its_columns_with_identical_output(tmp_path, capsys, monkeypatch):
+    """profile loads a column subset. Every key the report reads from a ledger row (aggregate, session, and the outcome
+    join the demo's outcomes.jsonl feeds, aggregate run only: session mode has no outcomes block) must be one of COLUMNS or the loader's own 'profile' tag, whether it is read
+    with [], get or `in`; and the output must equal the one built from every column."""
+    import sqlite3
+    from tokenscope import sources
+    out = tmp_path / 'h'
+    assert main(['demo', '--out', str(out), '--now', '1780000000', '--days', '3']) == 0
+    monkeypatch.setattr(profile.time, 'time', lambda: 1780000000 + 3600)
+    accessed, full = set(), [False]
+    real = sources.load_requests
+
+    class Rec(dict):  # records every key a consumer looks at, including .get() fallbacks that would hide a missing column
+        def __getitem__(self, k):
+            accessed.add(k)
+            return dict.__getitem__(self, k)
+
+        def get(self, k, *default):
+            accessed.add(k)
+            return dict.get(self, k, *default)
+
+        def __contains__(self, k):
+            accessed.add(k)
+            return dict.__contains__(self, k)
+
+        def _unrecorded(self, *a, **k):  # any whole-row access would hide which columns are read: surface it
+            raise AssertionError('profile read a ledger row as a whole; record the keys it needs in COLUMNS and extend Rec')
+
+        keys = items = values = copy = __iter__ = _unrecorded
+
+    def spy(home, only=None, since=None, columns=None):
+        assert full[0] or columns == profile.COLUMNS
+        return [Rec(r) for r in real(home, only, since, columns=None if full[0] else columns)]
+
+    monkeypatch.setattr(profile.sources, 'load_requests', spy)
+
+    def run(*argv):
+        capsys.readouterr()
+        assert main(['profile', '--home', str(out), '--json', *argv]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    with sqlite3.connect(out / 'tokenscope' / 'ledger.sqlite3') as db:
+        sid = db.execute('SELECT session_id FROM requests GROUP BY session_id ORDER BY COUNT(*) DESC LIMIT 1').fetchone()[0]
+        schema = {r[1] for r in db.execute('PRAGMA table_info(requests)')}
+    assert set(profile.COLUMNS) <= schema
+    aggregate = run('--days', '5')
+    assert aggregate['outcomes']['available'], 'the demo outcomes must reach the join'
+    for argv in (('--days', '5'), ('--days', '5', '--session', sid8(sid))):
+        full[0] = True
+        wide = run(*argv)
+        full[0] = False
+        assert run(*argv) == wide
+    assert accessed <= set(profile.COLUMNS) | {'profile'}, accessed - set(profile.COLUMNS)
+    assert {'session_id', 'started_at', 'input_tokens', 'output_tokens', 'event_id', 'profile'} <= accessed  # the recorder saw real reads
