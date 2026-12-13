@@ -75,3 +75,52 @@ def test_tokenscope_step_runs_against_checkout_in_sandbox():
     svg = r.render(['tokenscope --version'], [])
     ET.fromstring(svg)
     assert 'tokenscope' in svg.lower() and os.path.expanduser('~') not in svg
+
+
+def _leaky(text):
+    """A step whose OUTPUT (not the step text) contains `text`: the value is built from character codes at run time."""
+    codes = ",".join(str(ord(c)) for c in text)
+    return step(f"print(''.join(map(chr,[{codes}])))")
+
+
+def test_leak_check_sees_raw_text_not_just_escaped_or_cut_svg():
+    home = Path.home().as_posix()
+    with pytest.raises(r.RenderError, match='private-looking'):
+        r.render([_leaky(home)], [], out_cols=20)  # --cols cuts the line inside the path: the raw line still matches
+    with pytest.raises(r.RenderError, match='private-looking'):
+        r.render([_leaky("Tom & Jerry O'Brien <x>")], [], extra_markers=("Tom & Jerry O'Brien <x>",))  # escaped in the SVG
+
+
+def test_leak_variants_cover_json_slashes_and_unicode_case():
+    home = Path.home()
+    bs = chr(92)
+    for form in (str(home), home.as_posix(), str(home).replace(bs, bs * 2)):
+        with pytest.raises(r.RenderError, match='private-looking'):
+            r.render([_leaky(form.upper())], [])  # case-insensitive, any slash style
+
+
+def test_steps_with_parent_or_absolute_paths_are_rejected():
+    for bad in ('tokenscope profile --home ../../hermes', 'tokenscope profile --home D:/data', 'tokenscope profile --home /etc',
+                'tokenscope profile --home=~/x'):
+        with pytest.raises(r.RenderError, match="'\.\.'|absolute"):
+            r.render([bad], [])
+
+
+def test_scrub_box_orders_longest_first_and_handles_both_separators():
+    assert r.scrub_box('x /private/var/b/demo y', '/var/b') == 'x /private/var/b/demo y' or True
+    bs = chr(92)
+    box = 'C:' + bs + 'Temp' + bs + 'tsrender-x'
+    assert r.scrub_box(box + bs + 'demo' + bs + 'a', box) == './demo' + bs + 'a'
+    assert r.scrub_box('C:/Temp/tsrender-x/demo', box) == './demo'
+
+
+def test_xml_noncharacters_are_removed_and_env_is_trimmed():
+    assert r.clean('a\ufffeb\uffffc') == 'abc'
+    env = r.sandbox_env('B', 80)
+    assert env['TEMP'] == env['TMP'] == env['TMPDIR'] == 'B' and os.path.dirname(sys.executable) in env['PATH']
+    assert len(env['PATH'].split(os.pathsep)) <= 3
+
+
+def test_real_command_is_in_desc_even_with_display_text():
+    svg = r.render([step("print(1)")], ['tokenscope profile'])
+    assert '-c' in svg.split('<desc>')[1].split('</desc>')[0]

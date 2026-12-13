@@ -10,13 +10,16 @@ is typed, then its output appears. The SVG uses CSS animations only (no JavaScri
 GitHub.
 
 Safety rules (the SVG is meant to be committed):
-* HOME, USERPROFILE, APPDATA, LOCALAPPDATA, HERMES_HOME, CLAUDE_CONFIG_DIR and TOKENSCOPE_HOME all point into the
-  sandbox, so a step can never read a real ledger or transcript, even by mistake. Pass `--home <dir>` explicitly.
+* Steps run in a throw-away working directory with HOME, USERPROFILE, APPDATA, LOCALAPPDATA, HERMES_HOME,
+  CLAUDE_CONFIG_DIR, TOKENSCOPE_HOME and the temp variables pointing into it and a trimmed PATH, so default locations
+  never reach a real ledger or transcript. This is NOT a security boundary: a step could name any path, so steps
+  containing `..` or an absolute path (other than the Python interpreter) are rejected.
 * A step must exit 0 (or a code named with --allow-exit); otherwise nothing is written.
 * Before writing, the whole SVG text is searched for leak markers (home folder, user name, host name, working
   directory, temp folder, Python prefix, this repository's path). Any hit means nothing is written.
 * Paths in --step use forward slashes (``--home C:/tmp/demo``); backslashes are not parsed.
-* The sandbox folder in output is shown as `./` (the only edit to output; it is the steps' working directory).
+* Edits made to output: the sandbox folder is shown as `./` (it is the steps' working directory), ANSI/control
+  characters are removed, and long output is cut (marked).
 * ANSI escapes and XML-illegal control characters are removed; lines longer than --cols end in an ellipsis; output
   longer than the screen is cut and the cut is marked. --display may only change the command text shown, one per
   --step, and the real commands are recorded in the SVG <desc>.
@@ -26,6 +29,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import html
+import json
 import os
 import re
 import shlex
@@ -33,6 +37,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 CHAR_W = 7.8
 LINE_H = 17
@@ -41,7 +46,7 @@ BAR = 28
 FONT = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
-ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]")
 
 
 class RenderError(Exception):
@@ -55,17 +60,33 @@ def clean(text: str) -> str:
 
 def sandbox_env(box: str, cols: int) -> dict:
     """A minimal environment: nothing from the real user profile, every home-like variable inside ``box``."""
-    keep = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR")
-            if k in os.environ}
+    keep = {k: os.environ[k] for k in ("SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT") if k in os.environ}
+    path = os.pathsep.join(dict.fromkeys(p for p in (os.path.dirname(sys.executable), os.environ.get("SYSTEMROOT", ""),
+                                                      os.path.join(os.environ.get("SYSTEMROOT", ""), "System32")) if p))
     here = {k: box for k in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HERMES_HOME", "CLAUDE_CONFIG_DIR",
-                             "TOKENSCOPE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME")}
-    return {**keep, **here, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": ROOT, "COLUMNS": str(cols), "NO_COLOR": "1"}
+                             "TOKENSCOPE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "TEMP", "TMP", "TMPDIR")}
+    return {**keep, **here, "PATH": path, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": ROOT, "COLUMNS": str(cols), "NO_COLOR": "1"}
+
+
+def check_step(argv: list[str]) -> None:
+    """Refuse arguments that point outside the sandbox working directory (the sandbox itself is not a boundary)."""
+    exe = os.path.normcase(os.path.abspath(sys.executable))
+    for i, tok in enumerate(argv):
+        for part in re.split(r"[=,;]", tok):
+            if ".." in re.split(r"[\\/]", part):
+                raise RenderError(f"step argument {tok!r} contains '..': use paths inside the working directory")
+            if i == 0 and os.path.normcase(os.path.abspath(part)) == exe:
+                continue
+            if part and (os.path.isabs(part) or re.match(r"^[A-Za-z]:[\\/]", part) or part.startswith(("\\", "/", "~"))):
+                raise RenderError(f"step argument {tok!r} is an absolute path: use a relative path (steps run in a "
+                                  "throw-away working directory)")
 
 
 def run(cmd: str, env: dict, cwd: str, allowed: set[int]) -> str:
     argv = shlex.split(cmd)
     if not argv:
         raise RenderError("empty --step")
+    check_step(argv)
     if argv[0] == "tokenscope":
         argv = [sys.executable, "-m", "tokenscope", *argv[1:]]
     out = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=cwd)
@@ -75,10 +96,19 @@ def run(cmd: str, env: dict, cwd: str, allowed: set[int]) -> str:
 
 
 def scrub_box(text: str, box: str) -> str:
-    """The only edit made to output: the sandbox folder (where every step runs) is shown as its working directory, ``.``."""
-    for form in {box, box.replace("\\", "/"), os.path.realpath(box), os.path.realpath(box).replace("\\", "/")}:
-        text = re.sub(re.escape(form) + r"[\/]?", lambda m: "./" if "/" in form else ".\\", text, flags=re.I)
+    """Show the sandbox folder (every step's working directory) as ``./``; the other edits are listed in the module doc."""
+    real = os.path.realpath(box)
+    forms = {box, box.replace("\\", "/"), real, real.replace("\\", "/")}
+    for form in sorted(forms, key=len, reverse=True):  # longest first: /private/var/x contains /var/x
+        text = re.sub(re.escape(form) + r"[\\/]?", "./", text, flags=re.I)
     return text
+
+
+def variants(m: str) -> list[str]:
+    """The same path or name as it may appear in output: slashes either way, JSON-escaped, real path, file:// URI form."""
+    out = {m, m.replace("\\", "/"), m.replace("/", "\\"), os.path.realpath(m) if os.sep in m or "/" in m else m}
+    out |= {json.dumps(v)[1:-1] for v in list(out)} | {v.replace(" ", "%20") for v in list(out)}
+    return [unicodedata.normalize("NFC", v) for v in out if v]
 
 
 def leak_markers(extra: tuple[str, ...] = ()) -> list[str]:
@@ -88,12 +118,13 @@ def leak_markers(extra: tuple[str, ...] = ()) -> list[str]:
              ROOT.replace("\\", "/"), tempfile.gettempdir(), tempfile.gettempdir().replace("\\", "/"), sys.prefix,
              sys.prefix.replace("\\", "/"), os.environ.get("COMPUTERNAME", ""), os.environ.get("HOSTNAME", ""),
              socket.gethostname(), *extra]
-    return sorted({c for c in cands if c and len(c) >= 3 and c not in ("/", "\\")}, key=len, reverse=True)
+    full = {v for c in cands if c and len(c) >= 3 and c not in ("/", "\\") for v in variants(c)}
+    return sorted(full, key=len, reverse=True)
 
 
 def find_leaks(text: str, markers: list[str]) -> list[str]:
-    low = text.lower()
-    return [m for m in markers if m.lower() in low]
+    low = unicodedata.normalize("NFC", html.unescape(text)).casefold()
+    return [m for m in markers if unicodedata.normalize("NFC", m).casefold() in low]
 
 
 def fit_line(line: str, cols: int) -> str:
@@ -186,10 +217,12 @@ def render(steps: list[str], display: list[str], *, out_cols: int = 100, rows: i
         for i, cmd in enumerate(steps):
             text = scrub_box(clean(run(cmd, env, box, allowed)), box).rstrip("\n").expandtabs()
             frames.append((display[i] if display else shown[i], cut(text.splitlines(), cap)))
+        raw_text = "\n".join([*(c for c, _ in frames), *(line for _, ls in frames for line in ls), title, *shown])
         desc = "Real output of: " + "; ".join(shown)
         svg = build(frames, out_cols, rows, title, type_s, hold_s, desc)
         # the sandbox folder is checked as well: output that names it would name the machine's temp location
-        hits = find_leaks(svg, leak_markers((box, *extra_markers)))
+        markers = leak_markers((box, *extra_markers))
+        hits = find_leaks(svg, markers) or find_leaks(raw_text, markers)  # raw text too: escaping or cutting can hide a hit
     if hits:
         raise RenderError(f"refusing to write: the output contains {len(hits)} private-looking value(s) "
                           f"(first: {hits[0][:3]}..., {len(hits[0])} chars). Use --home with a relative path, or edit the step.")
