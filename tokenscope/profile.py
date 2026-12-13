@@ -19,7 +19,9 @@ IDLE_S = 300  # a rebuild after a longer gap than this is an idle (cache-expiry)
 ANOMALY_MIN_PEERS = 7  # anomalies' default min_baseline
 ANOMALY_THRESHOLD = 3.5  # anomalies' default threshold
 OUTCOME_HINT = 'no outcomes recorded: start with `tokenscope outcome run --id ID -- pytest`'
-NO_RESULTS = 'no tool results found (they come from Hermes state.db); usage sections above are unaffected'
+NO_RESULTS = ('no tool results found (they come from Hermes state.db, or Claude Code transcripts with --source); '
+              'usage sections above are unaffected')
+CLAUDE_AGENT = 'agent:claude-code'
 BAR_FULL, BAR_EMPTY = '▓', '░'
 _ASCII = str.maketrans({BAR_FULL: '#', BAR_EMPTY: '.', **dict(zip(breakdown.BARS, breakdown.ASCII_BARS))})
 SPARK_WIDTH = 60
@@ -346,10 +348,15 @@ def render_session(d):
 
 # ---- CLI ----
 
-def collect_results(home, only, since):
-    """Tool results from every source. Hermes state.db today; a further source (same dict shape as
-    sources.load_tool_results) is added by extending this list."""
-    return list(sources.load_tool_results(home, only, since))
+def collect_results(home, only, since, source='hermes', claude_dir=None):
+    """Tool results (sources.load_tool_results shape) from --source: Hermes state.db, Claude Code transcripts
+    (read at report time, never stored), or both. Claude Code results count as profile 'agent:claude-code'."""
+    out = list(sources.load_tool_results(home, only, since)) if source in ('hermes', 'all') else []
+    if source in ('claude-code', 'all') and (not only or CLAUDE_AGENT in only):
+        from . import claudecode
+
+        out += claudecode.load_tool_results(claudecode.default_dir(claude_dir), since)
+    return out
 
 
 def resolve_session(rows, arg):
@@ -377,16 +384,18 @@ def _load_outcomes(home, args, rows, meta, mult):
 
 def run(args):
     home = sources.hermes_home(args.home)
-    only = args.profile
+    source, claude_dir = getattr(args, 'source', 'hermes'), getattr(args, 'claude_dir', None)
+    only = [CLAUDE_AGENT] if source == 'claude-code' else args.profile  # usage and tool results describe one source
     if not any((d / 'tokenscope' / 'ledger.sqlite3').is_file() for _, d in sources.profile_dirs(home, only)):
-        print(f'tokenscope profile: no ledger under {home} yet. Install and enable the plugin, restart Hermes, make one '
-              'call; or pass --home <hermes home>.', file=sys.stderr)
+        hint = ('run `tokenscope ingest claude-code` first' if source == 'claude-code' else
+                'Install and enable the plugin, restart Hermes, make one call')
+        print(f'tokenscope profile: no ledger under {home} yet. {hint}; or pass --home <hermes home>.', file=sys.stderr)
         return 3
     since = time.time() - args.days * 86400
     cfg = sources.load_config(home)
     mult = {**(cfg.get('multipliers') or {}), **(args.multipliers or {})}
     rows, meta = sources.load_requests(home, only, since), sources.load_sessions(home)
-    results = collect_results(home, only, since)
+    results = collect_results(home, only, since, source, claude_dir)
     session = None
     if args.session:
         session, why = resolve_session(rows, args.session)
@@ -394,7 +403,7 @@ def run(args):
             print(f'tokenscope profile: {why}', file=sys.stderr)
             return 2
         # the session may straddle the window edge: its own rows and results are loaded without the cutoff
-        rows, results = sources.load_requests(home, only, None), collect_results(home, only, None)
+        rows, results = sources.load_requests(home, only, None), collect_results(home, only, None, source, claude_dir)
         d = build(rows, meta, results, days=args.days, session=session, multipliers=mult, top=args.top)
     else:
         report, note = _load_outcomes(home, args, rows, meta, mult)

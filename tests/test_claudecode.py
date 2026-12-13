@@ -353,3 +353,44 @@ def test_waste_source_claude_code_ignores_hermes_rows(tmp_path, monkeypatch):  #
     monkeypatch.setattr(attrib, 'waste_report', lambda rows, res, *a, **k: seen.append([r['profile'] for r in rows]) or real(rows, res, *a, **k))
     assert main(['waste', '--source', 'claude-code', '--claude-dir', str(proj), '--home', str(home), '--json']) == 0
     assert seen == [['agent:claude-code']]
+
+# --- profile --source ----------------------------------------------------------------------------------------
+
+def test_profile_source_claude_code(tmp_path, capsys):
+    reads = [use('a', 'Read', file_path=f'/{SECRET}/a.py'), use('b', 'Read', file_path=f'/{SECRET}/a.py')]
+    proj = write(tmp_path, [asst(0, 'm1', 'r1', reads), result(1, 'a', 'x' * 400), result(2, 'b', 'x' * 400),
+                            asst(3, 'm2', 'r2')])
+    home = tmp_path / 'h'
+    claudecode.ingest(proj, home)
+    sdk.record({'agent': 'other-agent', 'event_id': 'o1', 'outcome': 'success', 'started_at': time.time(),
+                'input_tokens': 9, 'output_tokens': 9}, home)
+    args = ['profile', '--source', 'claude-code', '--claude-dir', str(proj), '--home', str(home), '--days', '30']
+    assert main([*args, '--json']) == 0
+    text = capsys.readouterr().out
+    d = json.loads(text)
+    assert (d['calls'], d['profiles']) == (2, ['agent:claude-code'])  # usage limited to the same agent
+    assert d['consumers']['tools'][0]['tool'] == 'Read'
+    assert [f['kind'] for f in d['waste']['findings']] == ['repeated_file_reads']
+    assert main(args) == 0
+    text += capsys.readouterr().out
+    assert SECRET not in text and 'a.py' in text  # basenames only, never directories or the project slug
+
+
+def test_profile_source_claude_code_without_ledger(tmp_path, capsys):
+    proj = write(tmp_path, [asst(0, 'm1', 'r1')])
+    sdk.record({'agent': 'other-agent', 'event_id': 'o1', 'outcome': 'success', 'started_at': time.time(),
+                'input_tokens': 9, 'output_tokens': 9}, tmp_path / 'h')
+    assert main(['profile', '--source', 'claude-code', '--claude-dir', str(proj), '--home', str(tmp_path / 'h')]) == 3
+    assert 'tokenscope ingest claude-code' in capsys.readouterr().err
+
+
+def test_profile_collect_results_sources(tmp_path):
+    from tokenscope import profile
+
+    proj = write(tmp_path, [asst(0, 'm1', 'r1', [use('a', 'Bash', command='ls')]), result(1, 'a', 'x')])
+    home = tmp_path / 'h'
+    home.mkdir()
+    assert profile.collect_results(home, None, None) == []  # default hermes: transcripts untouched
+    assert len(profile.collect_results(home, None, None, 'claude-code', proj)) == 1
+    assert len(profile.collect_results(home, None, None, 'all', proj)) == 1
+    assert profile.collect_results(home, ['coder'], None, 'all', proj) == []  # --profile leaves agent:claude-code out

@@ -3,7 +3,7 @@
 The efficiency profiler for agent context: like `py-spy` or `perf`, but for what an agent keeps in its prompt. Read-only, local, no model calls, no telemetry. It reads the same ledgers and Hermes `state.db` files as `today`, `tools` and `waste`.
 
 ```
-tokenscope profile [--days 7] [--session ID] [--profile P] [--top 5] [--json] [--home H]
+tokenscope profile [--days 7] [--session ID] [--profile P] [--source hermes|claude-code|all] [--claude-dir D] [--top 5] [--json] [--home H]
                    [--multipliers JSON] [--results FILE]
 ```
 
@@ -45,6 +45,6 @@ Weighted units are a proxy for relative cost, not billing; there are no dollar f
 
 ## Limits
 
-- Tool-result sections need Hermes `state.db`; SDK agents (`agent:<name>`) have none, so they appear in usage sections only. Other tool-result sources can be passed to `profile.build(rows, meta, results, ...)` as extra list items (same dict shape as `sources.load_tool_results`).
+- Tool-result sections need Hermes `state.db` or, with `--source claude-code|all`, Claude Code transcripts (read at report time, never stored; see `docs/claude-code.md`). `--source claude-code` limits usage to `agent:claude-code` (run `tokenscope ingest claude-code` first) so both halves describe one agent; `all` adds Claude Code tool results unless `--profile` leaves out `agent:claude-code`. Other SDK agents (`agent:<name>`) have no tool results, so they appear in usage sections only. Further sources can be passed to `profile.build(rows, meta, results, ...)` as extra list items (same dict shape as `sources.load_tool_results`).
 - Estimates (chars/4, upper bounds, heuristics) are labelled as such; the cache split is only as exact as the provider's reported usage.
 - Observe-only: the profiler never changes a config or a session.
