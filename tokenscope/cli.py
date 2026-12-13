@@ -656,6 +656,24 @@ def main(argv=None):
     rs.add_argument('--json', action='store_true')
     rs.add_argument('--profile', action='append', help='only these profiles (default: all)')
     rs.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    rr = rt.add_parser('recommend', help='search for a routing policy that lowers simulated cost while recorded quality clears a target (offline; applies nothing)')
+    rr.add_argument('--quality-target', type=_unit, required=True, help='pass rate (lower Wilson bound) each target model must reach to be admissible')
+    rr.add_argument('--to', action='append', help='target model (repeatable); default: every model with a multiplier below the highest recorded one')
+    rr.add_argument('--days', type=_positive, default=14, help='price calls from the last N days (default 14)')
+    rr.add_argument('--holdout-days', type=_positive, help='choose on the window before the last N days, then report the last N days out-of-sample')
+    rr.add_argument('--max-candidates', type=_positive_int, default=200, help='cap on single-rule candidates (default 200)')
+    rr.add_argument('--top', type=_positive_int, default=10, help='single-rule candidates to list (default 10)')
+    rr.add_argument('--write', type=Path, metavar='FILE', help='write the recommended policy JSON (loadable by route simulate)')
+    rr.add_argument('--force', action='store_true', help='overwrite an existing --write file')
+    rr.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {\"haiku\": 0.3}')
+    rr.add_argument('--token-ratio', default='0.75,1.25', metavar='LOW,HIGH', help='sensitivity band on token volume on the target (default 0.75,1.25; an assumption)')
+    rr.add_argument('--no-switch-penalty', action='store_true', help='do not charge cache reads as writes when a session changes model')
+    rr.add_argument('--results', type=Path, action='append', help='outcome result file (repeatable); default: the outcome store')
+    rr.add_argument('--format', choices=('auto', 'jsonl', 'junit', 'promptfoo'), default='auto')
+    rr.add_argument('--since', type=_positive, metavar='DAYS', help='store only: rows recorded in the last DAYS days')
+    rr.add_argument('--json', action='store_true')
+    rr.add_argument('--profile', action='append', help='only these profiles (default: all)')
+    rr.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     cs = commands.add_parser('cache-sim', help='offline semantic-cache simulation: redundant traffic, what a cache would have saved, cost of wrong hits (builds no cache)')
     cs.add_argument('--days', type=_positive, default=30, help='turns from the last N days (default 30)')
     cs.add_argument('--thresholds', default='1.0,0.9,0.8,0.7', metavar='LIST', help='comma list of similarity thresholds in (0, 1]; 1.0 = exact only (default 1.0,0.9,0.8,0.7)')
@@ -806,6 +824,10 @@ def main(argv=None):
     if args.command == 'route':
         from . import routing
 
+        if args.route == 'recommend':
+            from . import route_recommend
+
+            return route_recommend.run(args)
         return routing.run(args)
     if args.command == 'cache-sim':
         from . import cachesim
