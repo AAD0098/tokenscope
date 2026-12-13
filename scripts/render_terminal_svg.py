@@ -77,7 +77,7 @@ def check_step(argv: list[str]) -> None:
                 raise RenderError(f"step argument {tok!r} contains '..': use paths inside the working directory")
             if i == 0 and os.path.normcase(os.path.abspath(part)) == exe:
                 continue
-            if part and (os.path.isabs(part) or re.match(r"^[A-Za-z]:[\\/]", part) or part.startswith(("\\", "/", "~"))):
+            if part and (os.path.isabs(part) or os.path.splitdrive(part)[0] or part.startswith(("\\", "/", "~"))):
                 raise RenderError(f"step argument {tok!r} is an absolute path: use a relative path (steps run in a "
                                   "throw-away working directory)")
 
@@ -91,6 +91,7 @@ def run(cmd: str, env: dict, cwd: str, allowed: set[int]) -> str:
         argv = [sys.executable, "-m", "tokenscope", *argv[1:]]
     out = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=cwd)
     if out.returncode not in allowed:
+        print(out.stderr[-2000:], file=sys.stderr)  # console only, never the SVG
         raise RenderError(f"step {cmd!r} exited {out.returncode} (allowed: {sorted(allowed)}); nothing written")
     return out.stdout or ""
 
@@ -105,7 +106,8 @@ def scrub_box(text: str, box: str) -> str:
 
 
 def variants(m: str) -> list[str]:
-    """The same path or name as it may appear in output: slashes either way, JSON-escaped, real path, file:// URI form."""
+    """The same path or name as it may appear in output: slashes either way, JSON-escaped, real path, %20 for spaces.
+    Known gaps: Windows 8.3 short names and percent-encoded non-ASCII (the bare user-name marker usually still fires)."""
     out = {m, m.replace("\\", "/"), m.replace("/", "\\"), os.path.realpath(m) if os.sep in m or "/" in m else m}
     out |= {json.dumps(v)[1:-1] for v in list(out)} | {v.replace(" ", "%20") for v in list(out)}
     return [unicodedata.normalize("NFC", v) for v in out if v]

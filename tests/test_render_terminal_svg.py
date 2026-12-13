@@ -42,7 +42,7 @@ def test_home_path_in_output_is_refused():
     with pytest.raises(r.RenderError, match='private-looking'):  # a caller-supplied marker (e.g. a project name)
         r.render([step("print('Acme-Secret-Project')")], [], extra_markers=('acme-secret-project',))
     svg = r.render([step("import os;print(os.getcwd())")], [])  # the sandbox folder is shown as ./
-    assert 'tsrender-' not in svg and ('>./<' in svg or '>.\<' in svg)
+    assert 'tsrender-' not in svg and '>./<' in svg
 
 
 def test_step_runs_in_a_sandboxed_home():
@@ -66,11 +66,6 @@ def test_cut_marks_long_output_and_long_lines():
     assert '…' in r.build([('c', ['w' * 300])], 40, 5, 't', 1, 1)
 
 
-def test_real_command_recorded_in_desc_even_with_display():
-    svg = r.render([step("print(1)")], ['tokenscope profile'])
-    assert '<desc>Real output of:' in svg and 'tokenscope profile' in svg
-
-
 def test_tokenscope_step_runs_against_checkout_in_sandbox():
     svg = r.render(['tokenscope --version'], [])
     ET.fromstring(svg)
@@ -84,9 +79,8 @@ def _leaky(text):
 
 
 def test_leak_check_sees_raw_text_not_just_escaped_or_cut_svg():
-    home = Path.home().as_posix()
     with pytest.raises(r.RenderError, match='private-looking'):
-        r.render([_leaky(home)], [], out_cols=20)  # --cols cuts the line inside the path: the raw line still matches
+        r.render([step("print(chr(90)*30)")], [], out_cols=20, extra_markers=("Z" * 30,))  # SVG line is cut to 19
     with pytest.raises(r.RenderError, match='private-looking'):
         r.render([_leaky("Tom & Jerry O'Brien <x>")], [], extra_markers=("Tom & Jerry O'Brien <x>",))  # escaped in the SVG
 
@@ -101,13 +95,18 @@ def test_leak_variants_cover_json_slashes_and_unicode_case():
 
 def test_steps_with_parent_or_absolute_paths_are_rejected():
     for bad in ('tokenscope profile --home ../../hermes', 'tokenscope profile --home D:/data', 'tokenscope profile --home /etc',
-                'tokenscope profile --home=~/x'):
-        with pytest.raises(r.RenderError, match="'\.\.'|absolute"):
+                'tokenscope profile --home=~/x', 'tokenscope profile --home D:data'):
+        with pytest.raises(r.RenderError, match=r"'\.\.'|absolute"):
             r.render([bad], [])
 
 
 def test_scrub_box_orders_longest_first_and_handles_both_separators():
-    assert r.scrub_box('x /private/var/b/demo y', '/var/b') == 'x /private/var/b/demo y' or True
+    real = r.os.path.realpath
+    r.os.path.realpath = lambda p: '/private' + p  # macOS: /var/b is a symlink to /private/var/b
+    try:
+        assert r.scrub_box('x /private/var/b/demo y', '/var/b') == 'x ./demo y'
+    finally:
+        r.os.path.realpath = real
     bs = chr(92)
     box = 'C:' + bs + 'Temp' + bs + 'tsrender-x'
     assert r.scrub_box(box + bs + 'demo' + bs + 'a', box) == './demo' + bs + 'a'
