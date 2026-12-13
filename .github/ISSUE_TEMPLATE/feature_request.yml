@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest a report, analysis or improvement.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        TokenScope stays local, read-only and dependency-free, and makes no money or savings claims. Ideas that fit those rules move fastest. See [ROADMAP.md](https://github.com/bdaly3412/tokenscope/blob/main/ROADMAP.md) for what is planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to find out or fix?
+      description: The question about your agent's efficiency that TokenScope cannot answer today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: "A command, a report section, a flag. Example output is welcome: use `tokenscope demo` output or made-up data. Remove paths, user names, project names and session ids. Never paste API keys, tokens, prompts, transcripts or ledger files."
+  - type: input
+    id: agent
+    attributes:
+      label: Which agent do you use?
+      placeholder: Claude Code, Hermes Agent, Codex CLI, own agent via the SDK...

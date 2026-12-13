@@ -1,0 +1,25 @@
+name: Integration request
+description: Ask for TokenScope to read data from another agent, harness or gateway.
+labels: [enhancement, "area: integrations"]
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Agent or tool
+      placeholder: e.g. OpenCode, Aider, Cline, LiteLLM
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: Where does it record usage?
+      description: Log or transcript location, OpenTelemetry support, an API. Links to its docs help most. Do not paste real transcripts, API keys or tokens; redact paths and user names.
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can share a synthetic (made-up) sample of its usage records
+        - label: I would like to send a pull request
