@@ -47,6 +47,16 @@ V2 = {'tools', 'projects', 'waste', 'windows', 'today', 'week', 'context', 'what
       'anomalies', 'latency'}
 
 
+def _tool_results(args, home, only, since, big=20_000):
+    """Tool results from the chosen --source (Hermes state.db, Claude Code transcripts, or both)."""
+    from . import claudecode, sources
+
+    out = sources.load_tool_results(home, only, since, big) if args.source in ('hermes', 'all') else []
+    if args.source in ('claude-code', 'all'):
+        out += claudecode.load_tool_results(claudecode.default_dir(args.claude_dir), since, big)
+    return out
+
+
 def _v2(args):
     import time
 
@@ -72,7 +82,7 @@ def _v2(args):
                 f"context {data['context_tokens']:,} / {data['cap']:,} ({data['pct']}%) {data['status']} "
                 f"(profile {data['profile']}, session {data['session']})")
     elif args.command == 'tools':
-        data = attrib.tools_report(sources.load_tool_results(home, only, since))
+        data = attrib.tools_report(_tool_results(args, home, only, since))
         text = '\n'.join([f"tool results: {data['tool_results']:,}; upper bound for "
                           f"{data['tool_results'] - data['bounded_results']:,}/{data['tool_results']:,} results; {data['note']}"] +
                          [f"cce calls: {data['cce_calls']:,} (terminal {data['cce_calls_terminal']:,}, mcp {data['cce_calls_mcp']:,})"] +
@@ -145,7 +155,10 @@ def _v2(args):
                          [f"  tree {t['tree']}  sessions {t['sessions']}  weighted {_num(t['weighted'])}"
                           + _left_out(t['unknown_usage_rows']) for t in data['delegation_trees']])
     elif args.command == 'waste':
-        data = attrib.waste_report(sources.load_requests(home, only, since), sources.load_tool_results(home, only, since, args.threshold),
+        rows = sources.load_requests(home, only, since)
+        if args.source == 'claude-code':  # request findings must describe the same source as the tool findings
+            rows = [r for r in rows if r['profile'] == 'agent:claude-code']
+        data = attrib.waste_report(rows, _tool_results(args, home, only, since, args.threshold),
                                    args.threshold)
         text = '\n'.join([f"{w['kind']}: {w['count']} x, {w['tokens']:,} tokens (est.), worst {w['worst']} -> {w['fix']}"
                           for w in data['findings']] + [data['heuristic_note']])
@@ -316,6 +329,12 @@ def _positive_int(text):
     return int(value)
 
 
+def _port(text):
+    if not (text.isascii() and text.isdigit() and int(text) <= 65535):
+        raise argparse.ArgumentTypeError('must be an integer 0-65535')
+    return int(text)
+
+
 def _group_by(text):
     from .core import identifier
 
@@ -431,6 +450,10 @@ def main(argv=None):
             sub.add_argument('--calendar', action='store_true', help='local calendar day / Mon-start week so far (default: rolling)')
         if name in ('projects', 'windows', 'today', 'week', 'whatif', 'models', 'sessions', 'trend', 'anomalies', 'latency'):
             sub.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"opus": 1.67}')
+        if name in ('tools', 'waste'):
+            sub.add_argument('--source', choices=('hermes', 'claude-code', 'all'), default='hermes',
+                             help='Hermes state.db (default), Claude Code (transcripts + the claude-code ledger, run `ingest claude-code` first), or both')
+            sub.add_argument('--claude-dir', type=Path, help='Claude Code transcripts (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
         if name == 'tools':
             sub.add_argument('--terminal', action='store_true', help='also list terminal calls by command family')
         if name in ('tools', 'projects', 'waste', 'compress-audit'):
@@ -468,6 +491,23 @@ def main(argv=None):
         if name == 'windows':
             sub.add_argument('--limit-5h', type=_positive_int, help='weighted units allowed per 5h (unknown if omitted)')
             sub.add_argument('--limit-week', type=_positive_int, help='weighted units allowed per week (unknown if omitted)')
+    pf = commands.add_parser('profile', help='profiler report: where the agent context went, repeated reads, costly sessions (read-only)')
+    pf.add_argument('--days', type=_positive, default=7, help='last N days (default 7)')
+    pf.add_argument('--session', help='per-call timeline of one session (id or 8-character hash prefix)')
+    pf.add_argument('--top', type=_positive_int, default=5, help='rows per section (default 5)')
+    pf.add_argument('--results', type=Path, action='append', help='outcome result file (repeatable); default: the outcome store')
+    pf.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"opus": 1.67}')
+    pf.add_argument('--json', action='store_true')
+    pf.add_argument('--profile', action='append', help='only these profiles (default: all)')
+    pf.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    dm = commands.add_parser('demo', help='write a deterministic, clearly synthetic Hermes home (for screenshots, docs, tests)')
+    dm.add_argument('--out', type=Path, required=True, help='directory to write (must be empty, or a previous demo with --force)')
+    dm.add_argument('--seed', type=int, default=7)
+    dm.add_argument('--days', type=_positive_int, default=5, help='days of data (default 5)')
+    dm.add_argument('--anchor', choices=('now', 'fixed'), default='now',
+                    help='now: data ends at the current time (default); fixed: a constant epoch, byte-reproducible')
+    dm.add_argument('--now', type=float, help='explicit end-of-data epoch (overrides --anchor)')
+    dm.add_argument('--force', action='store_true', help='replace a previous demo directory')
     ex = commands.add_parser('export', help='offline export of ledger rows: csv, jsonl or OTLP/JSON (OTel GenAI spans)')
     ex.add_argument('--format', choices=('csv', 'jsonl', 'otlp-json'), required=True)
     ex.add_argument('--out', type=Path, help='write here atomically (default: stdout)')
@@ -600,6 +640,26 @@ def main(argv=None):
     for x in ev.choices.values():
         x.add_argument('--json', action='store_true')
         x.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    home_help = 'Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)'
+    ig = commands.add_parser('ingest', help='ingest usage from other tools (OTLP, Claude Code) into agent ledgers').add_subparsers(dest='source', required=True)
+    io_ = ig.add_parser('otlp', help='OTLP/JSON traces (GenAI spans) or logs (Claude Code events), one document or NDJSON')
+    io_.add_argument('file', nargs='?', help='OTLP/JSON file, or - / omitted for stdin')
+    io_.add_argument('--agent', help='agent name (default: claude-code for Claude Code events, else the resource service.name)')
+    io_.add_argument('--dry-run', action='store_true', help='map and validate only; write nothing')
+    io_.add_argument('--json', action='store_true', help='print the counts as JSON')
+    io_.add_argument('--home', type=Path, help=home_help)
+    rv = commands.add_parser('otlp-receiver', help='opt-in loopback OTLP/JSON receiver (foreground; Ctrl-C stops)')
+    rv.add_argument('--port', type=_port, default=4318, metavar='PORT', help='default 4318')
+    rv.add_argument('--host', default='127.0.0.1', help='127.0.0.1 (default), ::1 or localhost; anything else is refused')
+    rv.add_argument('--agent', help='agent name (default: claude-code for Claude Code events, else the resource service.name)')
+    rv.add_argument('--max-bytes', type=_positive_int, default=4 * 1024 * 1024, help='largest request body (default 4 MiB)')
+    rv.add_argument('--home', type=Path, help=home_help)
+    cc = ig.add_parser('claude-code', help='Claude Code transcripts (read-only) as agent claude-code')
+    cc.add_argument('--claude-dir', type=Path, help='transcripts dir (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
+    cc.add_argument('--since', type=_positive, help='only calls from the last N days (default: everything on disk)')
+    cc.add_argument('--dry-run', action='store_true', help='map and validate only; write nothing')
+    cc.add_argument('--json', action='store_true', help='print the counts as JSON')
+    cc.add_argument('--home', type=Path, help=home_help)
     pc = commands.add_parser('pilot-check', help='compare recorded Hermes sessions with ledger coverage')
     pc.add_argument('--state-db', type=Path, required=True)
     pc.add_argument('--ledger', type=Path, action='append', required=True,
@@ -629,12 +689,24 @@ def main(argv=None):
         report = check(args.state_db, args.ledger, args.session, args.day, params, since=args.since)
         print(json.dumps(report, indent=2))
         return EXIT_CODES[report['verdict']]
+    if args.command in ('profile', 'demo'):
+        from . import demo, profile
+
+        return {'profile': profile, 'demo': demo}[args.command].run(args)
     if args.command == 'record':
         return _record(args)
     if args.command == 'eval':
         from . import evalharness
 
         return evalharness.run(args)
+    if args.command == 'ingest' and args.source == 'claude-code':
+        from . import claudecode
+
+        return claudecode.run(args)
+    if args.command in ('ingest', 'otlp-receiver'):
+        from . import otel
+
+        return otel.run_ingest(args) if args.command == 'ingest' else otel.run_receiver(args)
     if args.command == 'outcome':
         from . import outcomes
 
