@@ -316,6 +316,12 @@ def _positive_int(text):
     return int(value)
 
 
+def _port(text):
+    if not (text.isascii() and text.isdigit() and int(text) <= 65535):
+        raise argparse.ArgumentTypeError('must be an integer 0-65535')
+    return int(text)
+
+
 def _group_by(text):
     from .core import identifier
 
@@ -595,6 +601,20 @@ def main(argv=None):
     for x in ev.choices.values():
         x.add_argument('--json', action='store_true')
         x.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    home_help = 'Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)'
+    ig = commands.add_parser('ingest', help='ingest telemetry from other tools').add_subparsers(dest='source', required=True)
+    io_ = ig.add_parser('otlp', help='OTLP/JSON traces (GenAI spans) or logs (Claude Code events), one document or NDJSON')
+    io_.add_argument('file', nargs='?', help='OTLP/JSON file, or - / omitted for stdin')
+    io_.add_argument('--agent', help='agent name (default: claude-code for Claude Code events, else the resource service.name)')
+    io_.add_argument('--dry-run', action='store_true', help='map and validate only; write nothing')
+    io_.add_argument('--json', action='store_true', help='print the counts as JSON')
+    io_.add_argument('--home', type=Path, help=home_help)
+    rv = commands.add_parser('otlp-receiver', help='opt-in loopback OTLP/JSON receiver (foreground; Ctrl-C stops)')
+    rv.add_argument('--port', type=_port, default=4318, metavar='PORT', help='default 4318')
+    rv.add_argument('--host', default='127.0.0.1', help='127.0.0.1 (default), ::1 or localhost; anything else is refused')
+    rv.add_argument('--agent', help='agent name (default: claude-code for Claude Code events, else the resource service.name)')
+    rv.add_argument('--max-bytes', type=_positive_int, default=4 * 1024 * 1024, help='largest request body (default 4 MiB)')
+    rv.add_argument('--home', type=Path, help=home_help)
     pc = commands.add_parser('pilot-check')
     pc.add_argument('--state-db', type=Path, required=True)
     pc.add_argument('--ledger', type=Path, action='append', required=True,
@@ -630,6 +650,10 @@ def main(argv=None):
         from . import evalharness
 
         return evalharness.run(args)
+    if args.command in ('ingest', 'otlp-receiver'):
+        from . import otel
+
+        return otel.run_ingest(args) if args.command == 'ingest' else otel.run_receiver(args)
     if args.command == 'outcome':
         from . import outcomes
 

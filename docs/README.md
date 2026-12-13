@@ -9,6 +9,7 @@
 - [outcomes.md](outcomes.md): `check` budget gate and `outcomes` cost per verified success.
 - [sdk.md](sdk.md): `tokenscope.sdk` and `tokenscope record`: record usage from any agent (schema, token semantics, storage).
 - [eval.md](eval.md): regression eval harness: run task suites, compare runs, gate CI.
+- [otel.md](otel.md): `tokenscope ingest otlp` and the loopback `otlp-receiver`: OTLP/JSON GenAI spans and Claude Code log events, mappings, privacy, Claude Code setup.
 - [latency.md](latency.md): time to first chunk, output tokens/s and duration per model; what they can and cannot separate.
 - [v2-attribution.md](v2-attribution.md): tools, projects, waste, windows, today/week, context meter, weekly digest.
 - [subscription-pilot.md](subscription-pilot.md): designed, not run, not approved.

@@ -108,6 +108,7 @@ All commands are read-only and cover every profile. Add `--json` for machine-rea
 | `hermes tokenscope windows` | Use in rolling 5-hour and weekly windows, against limits if you set them |
 | `hermes tokenscope export --format csv\|jsonl\|otlp-json` | Offline export of ledger rows (ids hashed by default; OTLP spans follow the OTel GenAI conventions, see [docs/export.md](docs/export.md)) |
 | `tokenscope record [FILE]` | Record `tokenscope.usage.v1` events from any agent (NDJSON) into a per-agent ledger shown as `agent:<name>` in reports; Python API `tokenscope.sdk` ([docs/sdk.md](docs/sdk.md)) |
+| `tokenscope ingest otlp [FILE]`, `tokenscope otlp-receiver` | Ingest OTLP/JSON GenAI spans or Claude Code `api_request`/`api_error` log events into an agent ledger (`agent:<name>`); the opt-in receiver listens on loopback only, JSON only ([docs/otel.md](docs/otel.md)) |
 | `hermes tokenscope report --out FILE` | One self-contained, offline HTML report: daily chart, models, top sessions, projects. No JavaScript or external requests; ids and project names hidden by default ([docs/report.md](docs/report.md)) |
 | `hermes tokenscope outcome record\|run` | Record a task outcome (pass/fail, optional 0..1 score, kind, labels) in a local store, or run a command and record its exit code ([docs/outcomes.md](docs/outcomes.md)) |
 | `hermes tokenscope check` | Budget gate for CI/cron: exits 1 on a breach of your limits, 4 on unknown with `--strict` ([docs/outcomes.md](docs/outcomes.md)) |
