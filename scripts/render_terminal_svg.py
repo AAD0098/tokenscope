@@ -77,7 +77,7 @@ def check_step(argv: list[str]) -> None:
                 raise RenderError(f"step argument {tok!r} contains '..': use paths inside the working directory")
             if i == 0 and os.path.normcase(os.path.abspath(part)) == exe:
                 continue
-            if part and (os.path.isabs(part) or os.path.splitdrive(part)[0] or part.startswith(("\\", "/", "~"))):
+            if part and (os.path.isabs(part) or re.match(r"^[A-Za-z]:", part) or part.startswith(("\\", "/", "~"))):
                 raise RenderError(f"step argument {tok!r} is an absolute path: use a relative path (steps run in a "
                                   "throw-away working directory)")
 
