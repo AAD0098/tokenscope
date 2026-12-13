@@ -521,6 +521,10 @@ def main(argv=None):
     pf.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"opus": 1.67}')
     pf.add_argument('--json', action='store_true')
     pf.add_argument('--profile', action='append', help='only these profiles (default: all)')
+    pf.add_argument('--source', choices=('hermes', 'claude-code', 'all'), default='hermes',
+                    help='tool results from Hermes state.db (default), Claude Code transcripts, or both; '
+                         'claude-code also limits usage to agent:claude-code')
+    pf.add_argument('--claude-dir', type=Path, help='Claude Code transcripts (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
     pf.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     dm = commands.add_parser('demo', help='write a deterministic, clearly synthetic Hermes home (for screenshots, docs, tests)')
     dm.add_argument('--out', type=Path, required=True, help='directory to write (must be empty, or a previous demo with --force)')
