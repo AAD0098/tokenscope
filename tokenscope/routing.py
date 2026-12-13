@@ -12,6 +12,7 @@ Quality: never simulated. The report shows, beside the cost, what the recorded o
 
 import json
 import re
+import sqlite3
 import sys
 import time
 from collections import defaultdict
@@ -32,7 +33,7 @@ ALLOWED_WHEN = ('kind',) + LIST_KEYS + NUM_KEYS
 HINDSIGHT = re.compile(r'output|reason|duration|latency|elapsed|ended|outcome|error|status|finish|retry|cache|cost|weighted|pass|score|quality', re.I)
 CAVEATS = (
     'quality is not simulated: the quality block shows only recorded outcomes on each target model, which ran different tasks',
-    'the switch penalty charges cache reads as writes on a model change within a session; it ignores a cache that is still warm (pessimistic)',
+    'the penalty applies to a call that moves, to a call that returns to its recorded model after a moved one, and to a moved auxiliary call; a cache still warm on the new model is ignored',
     'call_index counts successful main calls from the start of the recorded session; calls without a session id count as index 0',
     'a row whose recorded model is already the routed model is left as recorded',
 )
@@ -102,13 +103,24 @@ def parse_policy(data):
                 default=None if default is None else _ident(default, 'default'))
 
 
+def _no_duplicates(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise PolicyError(f'duplicate key {next(k for k in keys if keys.count(k) > 1)!r}: the last one would silently win')
+    return dict(pairs)
+
+
+def _no_constant(name):
+    raise PolicyError(f'{name} is not valid in a policy')
+
+
 def load_policy(path):
     try:
         with open(path, 'rb') as f:
             raw = f.read(MAX_POLICY_BYTES + 1)
         if len(raw) > MAX_POLICY_BYTES:
             raise PolicyError(f'{path} is larger than {MAX_POLICY_BYTES} bytes')
-        return parse_policy(json.loads(raw.decode('utf-8')))
+        return parse_policy(json.loads(raw.decode('utf-8'), object_pairs_hook=_no_duplicates, parse_constant=_no_constant))
     except OSError as e:
         raise PolicyError(f'cannot read {path}: {e.strerror or e}') from None
     except (ValueError, RecursionError) as e:
@@ -126,9 +138,10 @@ def _matches(when, row, model, index):
         return False
     if 'model' in when and not (model and any(m in model for m in when['model'])):
         return False
-    if 'input_tokens_lt' in when and not row['input_tokens'] < when['input_tokens_lt']:
-        return False
-    if 'input_tokens_gte' in when and not row['input_tokens'] >= when['input_tokens_gte']:
+    size = row.get('input_tokens')
+    if 'input_tokens_lt' in when and not (size is not None and size < when['input_tokens_lt']):
+        return False  # a prompt size the ledger did not record matches no size condition
+    if 'input_tokens_gte' in when and not (size is not None and size >= when['input_tokens_gte']):
         return False
     for k, ok in (('call_index_lt', lambda i, x: i < x), ('call_index_gte', lambda i, x: i >= x)):
         if k in when and (index is None or not ok(index, when[k])):
@@ -150,7 +163,7 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
     factor = {t: price_factor(t, multipliers) for t in targets}
     rows = sorted(rows, key=lambda r: (r['started_at'] or 0, r['event_id']))
     last, count = {}, defaultdict(int)  # session -> previous simulated model / main calls so far
-    per, left_out, assumed, priced = {}, 0, 0, 0
+    per, left_out, assumed, priced, back = {}, 0, 0, 0, 0
     totals = dict(actual=0.0, sim=[0.0, 0.0, 0.0], penalty=0.0)
     by_model = defaultdict(lambda: dict(calls=0, prompt_tokens=0, actual=0.0))
     lo, hi = band
@@ -164,17 +177,21 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
             index = count[sid] if sid else 0
             if sid:
                 count[sid] += 1
-        known = usage_known(r)
-        rule = next((x for x in policy['rules'] if _matches(x['when'], r, model, index)), None) if known else None
-        target = (rule['route_to'] if rule else policy['default']) if known else None
+        # The routing decision uses only what a router knows before sending, so it does not wait for usage to be recorded
+        rule = next((x for x in policy['rules'] if _matches(x['when'], r, model, index)), None)
+        target = rule['route_to'] if rule else policy['default']
         rid = rule['id'] if rule else 'default'
         moves = target is not None and not _same(target, model)
-        prev = last.get(sid) if main and sid else (model if main else None)  # a sessionless call has no earlier call: its own recorded model
-        if main and sid:  # the switch state follows the routing decision of every earlier call, in the window or not
-            last[sid] = target if moves else model
-        if r['started_at'] < since_ts:
+        effective = target if moves else model
+        if main and sid:  # state follows every earlier call, in the window or not; None = first call of the session
+            prev, last[sid] = last.get(sid), effective
+            # a call on a model the session was not on just before cannot read that model's cache (moving away AND moving back)
+            cold = switch_penalty and ((prev is not None and not _same(prev, effective)) or (prev is None and moves))
+        else:  # auxiliary or sessionless: nothing carries over, so a moved call starts cold
+            cold = switch_penalty and moves
+        if (r['started_at'] or 0) < since_ts:
             continue
-        if not known:
+        if not usage_known(r):
             left_out += 1
             continue
         f_act = price_factor(model, multipliers)
@@ -184,10 +201,12 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
         priced += 1
         totals['actual'] += actual
         if not moves:
+            delta = units(r, f_act, 1.0, True) - actual if cold else 0.0
             for i in range(3):
-                totals['sim'][i] += actual
+                totals['sim'][i] += actual + delta
+            totals['penalty'] += delta
+            back += delta > 0
             continue
-        cold = bool(switch_penalty and main and prev and not _same(prev, target))
         raw, plain = units(r, factor[target], 1.0, cold), units(r, factor[target])
         p = per.setdefault(rid, dict(rule=rid, route_to=target, calls=0, actual=0.0, sim=[0.0, 0.0, 0.0], penalty=0.0))
         p['calls'] += 1
@@ -212,7 +231,7 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
                 actual_assumed_multiplier_calls=assumed, actual_units=round(totals['actual'], 2),
                 simulated_units=rounded(totals['sim']), change_pct=[change(s) for s in totals['sim']],
                 share_of_actual_units_moved=None if not totals['actual'] else round(moved / totals['actual'], 4),
-                switch_penalty_units=round(totals['penalty'], 2), rules=rules,
+                switch_penalty_units=round(totals['penalty'], 2), unmoved_calls_on_a_cold_cache=back, rules=rules,
                 routed_models={m: dict(calls=v['calls'], prompt_tokens=v['prompt_tokens'], actual_units_moved=round(v['actual'], 2),
                                        multiplier=factor[m]) for m, v in sorted(by_model.items())},
                 targets=targets)
@@ -245,8 +264,12 @@ def render(d):
              f"= {_p(d['share_of_actual_units_moved'])} of actual units; switch penalty {'on' if d['switch_penalty'] else 'off'} "
              f"({d['switch_penalty_units']:,.0f} units)",
              f"actual {d['actual_units']:,.0f} units -> simulated {d['simulated_units'][1]:,.0f} ({cell(d['change_pct'][1])}; "
-             f"band {d['simulated_units'][0]:,.0f}-{d['simulated_units'][2]:,.0f}, {cell(d['change_pct'][0])} to {cell(d['change_pct'][2])})",
-             f"quality gate: {q['gate'].upper()} (savings are not a result until this reads verified)"]
+             f"band {d['simulated_units'][0]:,.0f}-{d['simulated_units'][2]:,.0f}, {cell(d['change_pct'][0])} to {cell(d['change_pct'][2])})"]
+    if d['unmoved_calls_on_a_cold_cache']:
+        lines.append(f"{d['unmoved_calls_on_a_cold_cache']:,} calls that stay on their recorded model follow a moved call and pay the cache penalty")
+    if d['actual_assumed_multiplier_calls']:
+        lines.append(f"WARNING: {d['actual_assumed_multiplier_calls']:,} priced calls ran on a model with no multiplier and count 1.0 in the actual and in the saving")
+    lines.append(f"quality gate: {q['gate'].upper()} (savings are not a result until this reads verified)")
     for r in d['rules']:
         lines.append(f"  {r['rule']:<14} -> {r['route_to']:<22} moved {r['calls_moved']:>6,}  actual {r['actual_units']:>11,.0f}  "
                      f"simulated {r['simulated_units'][1]:>11,.0f}  (penalty {r['switch_penalty_units']:,.0f})")
@@ -277,6 +300,9 @@ def run(args):
         sim['quality'] = quality_evidence(tasks, all_rows, meta, mult, sim['targets'], args.quality_target, args.profile)
     except (InputError, outcomes.InputError) as e:
         print(f'tokenscope route: {e}', file=sys.stderr)
+        return 3
+    except (OSError, sqlite3.Error, ValueError) as e:
+        print(f'tokenscope route: could not read the ledger or state ({type(e).__name__})', file=sys.stderr)
         return 3
     print(json.dumps(sim, indent=2) if args.json else render(sim))
     return 0

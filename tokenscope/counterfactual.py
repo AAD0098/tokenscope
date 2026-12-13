@@ -8,16 +8,19 @@ rate comes from the tasks it actually ran, never from an assumed rate, and is co
 
 import json
 import random
+import sqlite3
 import sys
 from collections import defaultdict
 
 from . import outcomes, sources
 from .anomalies import QUALITY_MIN_TASKS, newcombe
-from .diagnose import DEFAULT_WEIGHTS, weighted
+from .core import identifier
+from .diagnose import DEFAULT_WEIGHTS, usage_known, weighted
 
 SCHEMA = 'tokenscope.counterfactual.v1'
 LABEL = 'ESTIMATE, bounded by stated assumptions; weighted proxy units, not money; association, not proof'
 DEFAULT_BAND = (0.75, 1.25)  # sensitivity band on token volume: an assumption, not a measurement
+MAX_RESAMPLES = 100_000
 MIN_STRATUM = QUALITY_MIN_TASKS  # target tasks needed in a stratum before it can be standardised against
 MIXED = ('mixed', 'unknown')
 CONFOUNDS = (
@@ -56,6 +59,10 @@ def parse_band(text):
     if not 0 < lo <= 1 <= hi < 100:
         raise InputError('--token-ratio must satisfy 0 < LOW <= 1 <= HIGH')
     return lo, hi
+
+
+def _same_name(a, b):
+    return a in b or b in a
 
 
 def _in(model, key):
@@ -152,10 +159,10 @@ def _per_success(cost, p):
     return None if not p else cost / p
 
 
-def _target_block(key, joined, by_key, multipliers, base_key, band, strata, min_stratum, quality_target, seed, resamples):
+def _target_block(key, joined, by_key, meta, multipliers, base_key, band, strata, min_stratum, quality_target, seed, resamples):
     to = [t for t in joined if _in(t['_model'], key)]
     base = [t for t in joined if (_in(t['_model'], base_key) if base_key else not _in(t['_model'], key))]
-    if base_key and {id(t) for t in to} & {id(t) for t in base}:
+    if base_key and (_same_name(key, base_key) or {id(t) for t in to} & {id(t) for t in base}):
         raise InputError(f'--from {base_key!r} and --to {key!r} match the same recorded model')
     out = dict(target=key, multiplier=price_factor(key, multipliers), base_tasks=len(base), target_tasks=len(to))
     if not base:
@@ -165,7 +172,9 @@ def _target_block(key, joined, by_key, multipliers, base_key, band, strata, min_
     for t in base:
         rows.update(t['rowweights'])
     n, cps = len(base), rep['weighted_per_success']
+    assumed = sum(price_factor(by_key[k].get('model') or (meta.get(by_key[k]['session_id']) or {}).get('model'), multipliers) is None for k in rows)
     actual = dict(total=rep['total_weighted'], per_task=round(rep['total_weighted'] / n, 2), successes=rep['joined_successes'],
+                  rows_with_assumed_multiplier=assumed,
                   per_success=cps, per_success_ci95=rep['weighted_per_success_ci95'],
                   partially_unknown_tasks=rep['partially_unknown'], overlapping_tasks=rep['overlapping_tasks'])
     f = out['multiplier']
@@ -174,11 +183,13 @@ def _target_block(key, joined, by_key, multipliers, base_key, band, strata, min_
         out['price_note'] = (f'no multiplier configured for {key!r}: its cost is unknown, not 1.0 '
                              f'(pass --multipliers \'{{"{key}": <factor>}}\' or set it in limits.json)')
     else:
-        cf = {r: sum(units(by_key[k], f, r) for k in rows) / n for r in (band[0], 1.0, band[1])}
+        known = [k for k in rows if usage_known(by_key[k])]  # rowweights holds known rows only; the guard keeps it that way
+        cf = {r: sum(units(by_key[k], f, r) for k in known) / n for r in (band[0], 1.0, band[1])}
         cost = dict(per_task_low=round(cf[band[0]], 2), per_task=round(cf[1.0], 2), per_task_high=round(cf[band[1]], 2),
-                    change_vs_actual_pct=[round((cf[r] / actual['per_task'] - 1) * 100, 1) if actual['per_task'] else None
+                    change_vs_actual_pct=[round((cf[r] * n / rep['total_weighted'] - 1) * 100, 1) if rep['total_weighted'] else None
                                           for r in (band[0], 1.0, band[1])],
-                    band=list(band), rows_repriced=len(rows))
+                    band=list(band), rows_repriced=len(known),
+                    lower_bound=bool(actual['partially_unknown_tasks']))
         if cps is not None:  # per_task x n / successes: the pass rate the target needs for the same cost per success
             cost['break_even_pass_rate'] = [None if not actual['per_task'] else round(cf[r] / cps, 4) for r in (band[0], 1.0, band[1])]
     q, rates = _quality(base, to, strata, min_stratum, seed, resamples)
@@ -217,7 +228,7 @@ def compare(tasks, rows, meta, multipliers, targets=None, base=None, band=DEFAUL
     by_key = {(r['profile'], r['event_id']): r for r in rows}
     seen = sorted({t['_model'] for t in joined} - set(MIXED))
     chosen = list(targets) if targets else [m for m in seen if not base or base not in m]
-    blocks = [_target_block(k, joined, by_key, multipliers, base, band, strata, min_stratum, quality_target, seed, resamples)
+    blocks = [_target_block(k, joined, by_key, meta, multipliers, base, band, strata, min_stratum, quality_target, seed, resamples)
               for k in chosen]
     meeting = [b for b in blocks if (b.get('quality') or {}).get('meets_target') == 'meets' and b.get('cost')]
     best = min(meeting, key=lambda b: b['cost']['per_task'], default=None)
@@ -261,6 +272,10 @@ def render(d):
         lines.append(f"base tasks {b['base_tasks']}: actual {_n(a['per_task'])} units/task, "
                      f"{_n(a['per_success'], 1)}/success{_ci(a['per_success_ci95'], lambda x: _n(x, 1))}"
                      + (f" ({a['partially_unknown_tasks']} tasks with unknown-usage calls: lower bound)" if a['partially_unknown_tasks'] else ''))
+        if a['rows_with_assumed_multiplier']:
+            lines.append(f"  WARNING: {a['rows_with_assumed_multiplier']:,} recorded calls ran on a model with no multiplier and count 1.0 in the actual cost; the change below inherits that")
+        if c and c['lower_bound']:
+            lines.append('  cost on target is a lower bound: calls with unknown usage are left out')
         if c:
             ch = c['change_vs_actual_pct']
             lines.append(f"  cost on target: {_n(c['per_task'])} units/task (band {_n(c['per_task_low'])}-{_n(c['per_task_high'])}); "
@@ -282,7 +297,7 @@ def render(d):
             lines.append(f"  quality target {q['target']:.0%}: {q['meets_target']}")
         if b.get('per_success'):
             ps = b['per_success']
-            lines.append(f"  cost per verified success on target: {_n(ps['point'], 1)} (range {_n(ps['low'], 1)}-{_n(ps['high'], 1)}) vs {_n(a['per_success'], 1)} now")
+            lines.append(f"  cost per verified success on target: {_n(ps['point'], 1)} (range {_n(ps['low'], 1)}-{'unbounded' if ps['high'] is None else _n(ps['high'], 1)}) vs {_n(a['per_success'], 1)} now")
         if q['small_sample']:
             lines.append(f"  small sample: fewer than {outcomes.MIN_RELIABLE_N} tasks on a side; read the ranges, not the points")
     if d['quality_target'] is not None:
@@ -292,9 +307,19 @@ def render(d):
     return '\n'.join(lines)
 
 
+def _names(args):
+    for what, vals in (('--to', args.to or []), ('--from', [args.from_] if args.from_ else []), ('--strata', [args.strata] if args.strata else [])):
+        for v in vals:
+            if not identifier(v):
+                raise InputError(f'{what} must be a plain identifier (letters, digits, _.:/@+-)')
+
+
 def run(args):
     home = sources.hermes_home(args.home)
     try:
+        _names(args)
+        if args.resamples > MAX_RESAMPLES:
+            raise InputError(f'--resamples is limited to {MAX_RESAMPLES:,}')
         band = parse_band(args.token_ratio)
         if args.since is not None and args.results:
             raise InputError('--since filters the outcome store; it cannot be combined with --results')
@@ -305,6 +330,9 @@ def run(args):
                     args.seed, args.resamples, args.profile)
     except (InputError, outcomes.InputError) as e:
         print(f'tokenscope counterfactual: {e}', file=sys.stderr)
+        return 3
+    except (OSError, sqlite3.Error, ValueError) as e:
+        print(f'tokenscope counterfactual: could not read the ledger or state ({type(e).__name__})', file=sys.stderr)
         return 3
     print(json.dumps(d, indent=2) if args.json else render(d))
     return 0

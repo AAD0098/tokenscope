@@ -167,3 +167,59 @@ def test_cli_json_text_and_errors(tmp_path, capsys):
     assert 'no multiplier' in capsys.readouterr().err
     assert main(['route', 'simulate', str(tmp_path / 'none.json'), '--home', str(home)]) == 3
     assert 'cannot read' in capsys.readouterr().err
+
+
+def test_returning_to_the_recorded_model_after_a_moved_call_pays_the_penalty():
+    # doc example: first calls go to small, then the session is back on big, whose cache never saw the moved turns
+    rows = [row(0, 's', 'big'), row(1, 's', 'big', read=900), row(2, 's', 'big', read=900)]
+    p = pol([dict(when=dict(kind='main', call_index_lt=2), route_to='small')])
+    d = sim(rows, p)
+    back = (100 + 900 * 1.25 + 500) * 2.0 - (100 + 900 * 0.1 + 500) * 2.0  # call 2: reads become writes at big's price
+    # call 0 moves with no cache reads, call 1 follows it on small (warm), call 2 returns to big (cold)
+    assert d['unmoved_calls_on_a_cold_cache'] == 1 and d['switch_penalty_units'] == back == 2070.0
+    assert sim(rows, p, switch_penalty=False)['switch_penalty_units'] == 0
+
+
+def test_first_call_and_auxiliary_calls_moved_start_cold():
+    d = sim([row(0, 's', 'big', read=900)], pol([dict(when=dict(kind='main'), route_to='small')]))
+    assert d['switch_penalty_units'] == 900 * (1.25 - 0.1) * 0.5  # nothing on small has seen this session
+    d = sim([row(0, 's', 'big', kind='auxiliary', aux='compression', read=900)], pol([dict(when=dict(kind='auxiliary'), route_to='small')]))
+    assert d['switch_penalty_units'] == 900 * (1.25 - 0.1) * 0.5
+    d = sim([row(0, 's', 'small', read=900)], pol([dict(when=dict(kind='main'), route_to='small')]))
+    assert d['switch_penalty_units'] == 0  # already there: nothing moved
+
+
+def test_unknown_usage_calls_are_still_routed_so_later_switch_state_is_not_hindsight():
+    rows = [row(0, 's', 'big'), dict(row(1, 's', 'big'), output_tokens=None), row(2, 's', 'big', read=900)]
+    p = pol([dict(when=dict(kind='main', call_index_gte=1), route_to='small')])
+    d = sim(rows, p)
+    assert d['calls_unknown_usage_left_out'] == 1 and d['calls_moved'] == 1
+    assert d['switch_penalty_units'] == 0  # call 2 follows call 1 on small, even though call 1 was never priced
+    unknown_size = dict(row(3, 's', 'big'), input_tokens=None, output_tokens=None)
+    assert sim([unknown_size], pol([dict(when=dict(input_tokens_lt=10**9), route_to='small')]))['calls_moved'] == 0  # unknown size matches no size rule
+
+
+def test_assumed_multiplier_calls_are_counted_and_warned(capsys):
+    d = sim([row(0, 's', 'mystery'), row(1, 's', 'big')], pol([dict(when=dict(kind='main'), route_to='small')]))
+    d['quality'] = rt.quality_evidence([], [], {}, MULT, d['targets'])
+    assert d['actual_assumed_multiplier_calls'] == 1 and 'WARNING: 1 priced calls' in rt.render(d)
+
+
+def test_missing_start_time_does_not_crash():
+    d = sim([dict(row(0, 's', 'big'), started_at=None), row(1, 's', 'big')], pol([dict(when=dict(kind='main'), route_to='small')]), since=0)
+    assert d['calls_priced'] == 2 and d['calls_moved'] == 2
+
+
+def test_duplicate_keys_and_nan_in_a_policy_file_are_refused(tmp_path):
+    f = tmp_path / 'p.json'
+    f.write_text('{"rules": [{"when": {"kind": "main", "kind": "auxiliary"}, "route_to": "small"}]}', encoding='utf-8')
+    with pytest.raises(rt.PolicyError, match='duplicate key'):
+        rt.load_policy(f)
+    f.write_text('{"rules": [{"when": {"input_tokens_lt": NaN}, "route_to": "small"}]}', encoding='utf-8')
+    with pytest.raises(rt.PolicyError, match='NaN'):
+        rt.load_policy(f)
+
+
+def test_unknown_condition_key_is_rejected_by_the_allowlist_alone():
+    with pytest.raises(rt.PolicyError, match='unknown condition'):
+        pol([dict(when=dict(foo=1), route_to='small')])

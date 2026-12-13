@@ -8,7 +8,7 @@ tokenscope route simulate POLICY.json [--days 14] [--multipliers JSON] [--token-
 
 An offline simulation. Nothing is routed, no model is called, no setting changes, and the policy file is only read
 (1 MiB cap, strict schema). There is no live routing in TokenScope; if one is ever added it will be a separate opt-in component.
-Exit 3 on a bad policy, a routed model with no multiplier, or unreadable outcome data.
+Exit 3 on a bad policy (invalid JSON, duplicate keys, `NaN`), a routed model with no multiplier, or unreadable ledger or outcome data.
 
 ## Policy
 
@@ -38,10 +38,14 @@ is rejected with a message. Otherwise the simulation could look better than any 
 ## Cost model
 
 Each moved call is priced at the target's multiplier on its **recorded** tokens, inside the `--token-ratio` band
-(default `0.75,1.25`, an assumption). A main call whose session was on another model just before cannot read that
-model's prompt cache, so its cache reads are charged as cache writes: the **switch penalty**, on by default, pessimistic
-(a warm cache on the new model is ignored). `--no-switch-penalty` turns it off. Auxiliary calls carry no session cache, so
-they are never penalised. Calls with unknown usage are left out and counted, never priced at 0.
+(default `0.75,1.25`, an assumption). A call on a model the session was not on just before cannot read that model's
+prompt cache, so its cache reads are charged as cache writes: the **switch penalty**, on by default. It applies when a call
+moves to another model, when a session's first call is moved, when a call that stays on its recorded model follows a moved
+call (counted separately as `unmoved_calls_on_a_cold_cache`), and to every moved auxiliary call. It ignores a cache that is
+still warm from earlier traffic on the new model (pessimistic). `--no-switch-penalty` turns it off. Calls with unknown
+usage are left out of the prices and counted, never priced at 0; they are still routed, because whether usage was recorded
+is not known before a call. A recorded model with no multiplier counts 1.0 in the actual cost, as elsewhere in tokenscope;
+the number of such calls is printed as a WARNING and reported as `actual_assumed_multiplier_calls`.
 
 ## Quality is not simulated
 

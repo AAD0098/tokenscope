@@ -636,7 +636,7 @@ def main(argv=None):
     cf.add_argument('--token-ratio', default='0.75,1.25', metavar='LOW,HIGH', help='sensitivity band on token volume on the target (default 0.75,1.25; an assumption)')
     cf.add_argument('--strata', metavar='KEY', help='outcome label to stratify by: compare pass rates within each value (task type, task id), re-weighted to the base tasks')
     cf.add_argument('--min-stratum', type=_positive_int, default=5, help='target tasks a stratum needs to count (default 5)')
-    cf.add_argument('--quality-target', type=_unit, help='pass rate a target must clearly reach (Wilson lower bound) to be called meeting it')
+    cf.add_argument('--quality-target', type=_unit, help='pass rate a target must clearly reach (lower end of its 95% interval) to be called meeting it')
     cf.add_argument('--seed', type=int, default=0, help='bootstrap seed (default 0)')
     cf.add_argument('--resamples', type=_positive_int, default=2000, help='bootstrap resamples (default 2000)')
     cf.add_argument('--json', action='store_true')

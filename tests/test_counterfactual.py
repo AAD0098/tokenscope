@@ -179,3 +179,66 @@ def test_cli_errors_exit_3_without_traceback(tmp_path, capsys):
     assert 'outcome store' in capsys.readouterr().err
     assert main(['counterfactual', '--home', str(home), '--results', str(tmp_path / 'x.jsonl'), '--since', '3']) == 3
     assert main(['counterfactual', '--home', str(home), '--from', 'big', '--to', 'big', '--multipliers', '{"big": 2}']) == 3
+
+
+def test_unpriced_recorded_model_is_counted_and_warned():
+    tasks, rows = world()
+    d = cf.compare(tasks, rows, {}, {'small': 0.5}, ['small'], 'big', BAND)  # big has no multiplier: its recorded cost counts 1.0
+    b = block(d, 'small')
+    assert b['actual']['rows_with_assumed_multiplier'] == 40 and b['actual']['per_task'] == 1500.0
+    assert 'WARNING: 40' in cf.render(d)
+
+
+def test_unknown_usage_rows_are_left_out_and_cost_marked_lower_bound():
+    tasks, rows = world(n_big=40, pass_big=30, n_small=40, pass_small=28)
+    rows[0] = dict(rows[0], output_tokens=None)  # the first big task's only call: usage unknown, task unjoined
+    rows.append(dict(row(999, 'big1', 'big'), output_tokens=None))  # a second, unknown call inside a joined task
+    d = cf.compare(tasks, rows, {}, MULT, ['small'], 'big', BAND)
+    b = block(d, 'small')
+    assert b['base_tasks'] == 39 and b['cost']['lower_bound'] is True and b['cost']['rows_repriced'] == 39
+    assert 'lower bound' in cf.render(d)
+
+
+def test_more_expensive_and_inconclusive_verdicts():
+    tasks, rows = world(n_big=100, pass_big=90, n_small=100, pass_small=90)
+    dear = cf.compare(tasks, rows, {}, {'big': 0.5, 'small': 2.0}, ['small'], 'big', BAND)
+    assert block(dear, 'small')['verdict'].startswith('more expensive')
+    close = cf.compare(tasks, rows, {}, {'big': 1.0, 'small': 1.0}, ['small'], 'big', BAND)
+    assert block(close, 'small')['verdict'].startswith('inconclusive')
+
+
+def test_zero_pass_rate_gives_unbounded_high_not_unknown():
+    tasks, rows = world(n_big=40, pass_big=30, n_small=3, pass_small=0)
+    b = block(cf.compare(tasks, rows, {}, MULT, ['small'], 'big', BAND), 'small')
+    assert b['quality']['target_pass_rate'] == 0.0
+    d = cf.compare(tasks, rows, {}, MULT, ['small'], 'big', BAND)
+    d['targets'][0]['per_success'] = dict(point=None, low=1.0, high=None, pass_rate_used=[0, 0, 0.1])
+    assert 'unbounded' in cf.render(d)
+
+
+def test_json_has_no_task_session_or_event_ids():
+    tasks, rows = world()
+    text = json.dumps(cf.compare(tasks, rows, {}, MULT, ['small'], 'big', BAND))
+    assert not any(x in text for x in ('big0', 'small0', 'e0"', 'event_id', 'session_id'))
+
+
+def test_strata_equalises_a_pure_mix_difference():
+    def lab(model, j):
+        return {'type': 'easy' if (model == 'big' and j < 30) or (model == 'small' and j < 5) else 'hard'}
+    tasks, rows = world(n_big=40, pass_big=0, n_small=40, pass_small=0, labels=lab)
+    for t in tasks:
+        t['passed'] = t['labels']['type'] == 'easy' or int(t['id'][-1]) % 2 == 0
+    q = block(cf.compare(tasks, rows, {}, MULT, ['small'], 'big', BAND, strata='type', min_stratum=5), 'small')['quality']
+    assert abs(q['adjustment']['standardised_target_pass_rate'] - q['adjustment']['base_pass_rate_same_tasks']) < 0.1
+
+
+def test_same_name_is_refused_even_with_no_data_and_cli_limits(tmp_path, capsys):
+    with pytest.raises(cf.InputError):
+        cf.compare([], [], {}, MULT, ['x'], 'x', BAND)
+    home = write_home(tmp_path)
+    assert main(['counterfactual', '--home', str(home), '--resamples', '100001']) == 3
+    assert 'limited to' in capsys.readouterr().err
+    assert main(['counterfactual', '--home', str(home), '--to', 'bad name\n']) == 3
+    assert 'plain identifier' in capsys.readouterr().err
+    assert main(['counterfactual', '--home', str(home), '--results', str(tmp_path / 'x.jsonl'), '--since', '3']) == 3
+    assert '--since filters the outcome store' in capsys.readouterr().err
