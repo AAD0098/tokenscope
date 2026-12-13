@@ -7,6 +7,7 @@
 - [dashboard.md](dashboard.md): dashboard tab, install, what each figure means.
 - [pilot-check.md](pilot-check.md): daily reconciliation check.
 - [outcomes.md](outcomes.md): `check` budget gate and `outcomes` cost per verified success.
+- [claude-code.md](claude-code.md): `tokenscope ingest claude-code`: Claude Code usage as agent `claude-code`, plus tool/file-read waste from transcripts.
 - [sdk.md](sdk.md): `tokenscope.sdk` and `tokenscope record`: record usage from any agent (schema, token semantics, storage).
 - [eval.md](eval.md): regression eval harness: run task suites, compare runs, gate CI.
 - [otel.md](otel.md): `tokenscope ingest otlp` and the loopback `otlp-receiver`: OTLP/JSON GenAI spans and Claude Code log events, mappings, privacy, Claude Code setup.

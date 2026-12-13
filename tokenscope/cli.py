@@ -47,6 +47,16 @@ V2 = {'tools', 'projects', 'waste', 'windows', 'today', 'week', 'context', 'what
       'anomalies', 'latency'}
 
 
+def _tool_results(args, home, only, since, big=20_000):
+    """Tool results from the chosen --source (Hermes state.db, Claude Code transcripts, or both)."""
+    from . import claudecode, sources
+
+    out = sources.load_tool_results(home, only, since, big) if args.source in ('hermes', 'all') else []
+    if args.source in ('claude-code', 'all'):
+        out += claudecode.load_tool_results(claudecode.default_dir(args.claude_dir), since, big)
+    return out
+
+
 def _v2(args):
     import time
 
@@ -72,7 +82,7 @@ def _v2(args):
                 f"context {data['context_tokens']:,} / {data['cap']:,} ({data['pct']}%) {data['status']} "
                 f"(profile {data['profile']}, session {data['session']})")
     elif args.command == 'tools':
-        data = attrib.tools_report(sources.load_tool_results(home, only, since))
+        data = attrib.tools_report(_tool_results(args, home, only, since))
         text = '\n'.join([f"tool results: {data['tool_results']:,}; upper bound for "
                           f"{data['tool_results'] - data['bounded_results']:,}/{data['tool_results']:,} results; {data['note']}"] +
                          [f"cce calls: {data['cce_calls']:,} (terminal {data['cce_calls_terminal']:,}, mcp {data['cce_calls_mcp']:,})"] +
@@ -145,7 +155,10 @@ def _v2(args):
                          [f"  tree {t['tree']}  sessions {t['sessions']}  weighted {_num(t['weighted'])}"
                           + _left_out(t['unknown_usage_rows']) for t in data['delegation_trees']])
     elif args.command == 'waste':
-        data = attrib.waste_report(sources.load_requests(home, only, since), sources.load_tool_results(home, only, since, args.threshold),
+        rows = sources.load_requests(home, only, since)
+        if args.source == 'claude-code':  # request findings must describe the same source as the tool findings
+            rows = [r for r in rows if r['profile'] == 'agent:claude-code']
+        data = attrib.waste_report(rows, _tool_results(args, home, only, since, args.threshold),
                                    args.threshold)
         text = '\n'.join([f"{w['kind']}: {w['count']} x, {w['tokens']:,} tokens (est.), worst {w['worst']} -> {w['fix']}"
                           for w in data['findings']] + [data['heuristic_note']])
@@ -433,6 +446,10 @@ def main(argv=None):
             sub.add_argument('--calendar', action='store_true', help='local calendar day / Mon-start week so far (default: rolling)')
         if name in ('projects', 'windows', 'today', 'week', 'whatif', 'models', 'sessions', 'trend', 'anomalies', 'latency'):
             sub.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"opus": 1.67}')
+        if name in ('tools', 'waste'):
+            sub.add_argument('--source', choices=('hermes', 'claude-code', 'all'), default='hermes',
+                             help='Hermes state.db (default), Claude Code (transcripts + the claude-code ledger, run `ingest claude-code` first), or both')
+            sub.add_argument('--claude-dir', type=Path, help='Claude Code transcripts (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
         if name == 'tools':
             sub.add_argument('--terminal', action='store_true', help='also list terminal calls by command family')
         if name in ('tools', 'projects', 'waste', 'compress-audit'):
@@ -602,7 +619,7 @@ def main(argv=None):
         x.add_argument('--json', action='store_true')
         x.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     home_help = 'Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)'
-    ig = commands.add_parser('ingest', help='ingest telemetry from other tools').add_subparsers(dest='source', required=True)
+    ig = commands.add_parser('ingest', help='ingest usage from other tools (OTLP, Claude Code) into agent ledgers').add_subparsers(dest='source', required=True)
     io_ = ig.add_parser('otlp', help='OTLP/JSON traces (GenAI spans) or logs (Claude Code events), one document or NDJSON')
     io_.add_argument('file', nargs='?', help='OTLP/JSON file, or - / omitted for stdin')
     io_.add_argument('--agent', help='agent name (default: claude-code for Claude Code events, else the resource service.name)')
@@ -615,6 +632,12 @@ def main(argv=None):
     rv.add_argument('--agent', help='agent name (default: claude-code for Claude Code events, else the resource service.name)')
     rv.add_argument('--max-bytes', type=_positive_int, default=4 * 1024 * 1024, help='largest request body (default 4 MiB)')
     rv.add_argument('--home', type=Path, help=home_help)
+    cc = ig.add_parser('claude-code', help='Claude Code transcripts (read-only) as agent claude-code')
+    cc.add_argument('--claude-dir', type=Path, help='transcripts dir (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
+    cc.add_argument('--since', type=_positive, help='only calls from the last N days (default: everything on disk)')
+    cc.add_argument('--dry-run', action='store_true', help='map and validate only; write nothing')
+    cc.add_argument('--json', action='store_true', help='print the counts as JSON')
+    cc.add_argument('--home', type=Path, help=home_help)
     pc = commands.add_parser('pilot-check')
     pc.add_argument('--state-db', type=Path, required=True)
     pc.add_argument('--ledger', type=Path, action='append', required=True,
@@ -650,6 +673,10 @@ def main(argv=None):
         from . import evalharness
 
         return evalharness.run(args)
+    if args.command == 'ingest' and args.source == 'claude-code':
+        from . import claudecode
+
+        return claudecode.run(args)
     if args.command in ('ingest', 'otlp-receiver'):
         from . import otel
 

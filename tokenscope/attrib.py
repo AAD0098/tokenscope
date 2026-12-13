@@ -10,6 +10,8 @@ from .sources import sid8
 TOOL_NOTE = ('result tokens = chars/4 (estimate); re-read = result tokens x later assistant turns, counted only up to '
              'a detected compression summary; where none is detectable it is an upper bound')
 NO_PROJECT = 'no project (home folder)'
+SHELL_TOOLS = frozenset({'terminal', 'Bash', 'PowerShell'})  # Hermes / Claude Code shell tools: report command families
+READ_TOOLS = frozenset({'read_file', 'Read'})  # whole-file reads: repeated reads of one path are waste
 
 
 def tool_group(name):
@@ -29,7 +31,7 @@ def tools_report(results, top=10):
         a['max_result_tokens'] = max(a['max_result_tokens'], t)
     fam = defaultdict(lambda: dict(calls=0, result_tokens=0, reread_tokens=0, upper_bound_calls=0))
     for r in results:
-        if r['tool'] == 'terminal':
+        if r['tool'] in SHELL_TOOLS:
             f, t = fam[r.get('family') or 'other'], r['chars'] // 4
             f['calls'] += 1
             f['result_tokens'] += t
@@ -123,7 +125,7 @@ def waste_report(rows, results, threshold_tokens=20_000, rebuild_min=30_000):
     findings = []
     reads = defaultdict(list)
     for r in results:
-        if r['tool'] == 'read_file' and r['path']:
+        if r['tool'] in READ_TOOLS and r['path']:
             reads[(r['session'], r['path'])].append(r['chars'] // 4)
     rep = [(Path(p).name, len(v), sum(v[1:])) for (_, p), v in reads.items() if len(v) > 1]
     if rep:
