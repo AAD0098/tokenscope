@@ -435,3 +435,44 @@ def test_unknown_usage_is_left_out_of_projects_windows_and_digests_not_summed_as
     m = digest_metrics(home, None, 2, tomorrow)
     assert m['unknown_usage_calls'] == 2 and m['profiles']['default']['unknown_usage_calls'] == 2
     assert m['weighted'] == digest_metrics(make_home(tmp_path / 'clean'), None, 2, tomorrow)['weighted']
+
+
+def test_load_tool_results_call_in_other_session_and_boundary(tmp_path):
+    """A result resolves its path/family from a call recorded in ANOTHER session, and the re-read count stops at a
+    compression summary (pins the single-pass loader against the quadratic one it replaced)."""
+    from tokenscope import sources
+    home = tmp_path / 'h'
+    home.mkdir()
+    rd = json.dumps([{'id': 'c1', 'function': {'name': 'read_file', 'arguments': json.dumps({'path': 'C:/a/f.py'})}}])
+    with sqlite3.connect(home / 'state.db') as c:
+        c.execute('CREATE TABLE messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp,'
+                  ' _compressed_summary INTEGER DEFAULT 0, active INTEGER DEFAULT 1, id INTEGER PRIMARY KEY AUTOINCREMENT)')
+        c.executemany('INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp,'
+                      ' _compressed_summary) VALUES (?,?,?,?,?,?,?,?)', [
+            ('zzz', 'assistant', '', None, rd, None, 1, 0),                    # the call lives in a later-sorting session
+            ('aaa', 'tool', 'x' * 400, 'c1', None, 'read_file', 2, 0),
+            ('aaa', 'assistant', '', None, None, None, 3, 0), ('aaa', 'assistant', '', None, None, None, 4, 0),
+            ('aaa', 'user', 'summary', None, None, None, 5, 1),               # boundary
+            ('aaa', 'assistant', '', None, None, None, 6, 0),
+            ('aaa', 'tool', 'y' * 400, 'c9', None, 'terminal', 7, 0)])
+    rows = {r['tool']: r for r in sources.load_tool_results(home)}
+    assert rows['read_file']['path'] == 'C:/a/f.py' and rows['read_file']['later_calls'] == 2
+    assert rows['read_file']['bounded'] is True
+    assert rows['terminal']['later_calls'] == 0 and rows['terminal']['bounded'] is False and rows['terminal']['family'] == 'other'
+
+
+def test_load_tool_results_same_call_id_in_two_sessions_prefers_own_session(tmp_path):
+    import sqlite3
+    home = tmp_path / 'h'
+    home.mkdir()
+    rd = lambda p: json.dumps([{'id': 'call_0', 'function': {'name': 'read_file', 'arguments': json.dumps({'path': p})}}])  # noqa: E731
+    with sqlite3.connect(home / 'state.db') as c:
+        c.execute('CREATE TABLE messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp,'
+                  ' id INTEGER PRIMARY KEY AUTOINCREMENT)')
+        c.executemany('INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp)'
+                      ' VALUES (?,?,?,?,?,?,?)', [
+                          ('a', 'assistant', '', None, rd('/a.py'), None, 1), ('a', 'tool', 'x' * 50, 'call_0', None, 'read_file', 2),
+                          ('b', 'assistant', '', None, rd('/b.py'), None, 3), ('b', 'tool', 'x' * 50, 'call_0', None, 'read_file', 4)])
+    from tokenscope.sources import load_tool_results
+    rows = load_tool_results(home, big_tokens=20000)
+    assert {r['session']: r['path'] for r in rows} == {'a': '/a.py', 'b': '/b.py'}
