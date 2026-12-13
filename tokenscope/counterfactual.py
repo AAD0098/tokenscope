@@ -172,7 +172,7 @@ def _target_block(key, joined, by_key, meta, multipliers, base_key, band, strata
     for t in base:
         rows.update(t['rowweights'])
     n, cps = len(base), rep['weighted_per_success']
-    assumed = sum(price_factor(by_key[k].get('model') or (meta.get(by_key[k]['session_id']) or {}).get('model'), multipliers) is None for k in rows)
+    assumed = sum(price_factor(by_key[k].get('model') or (meta.get(by_key[k].get('session_id')) or {}).get('model'), multipliers) is None for k in rows)
     actual = dict(total=rep['total_weighted'], per_task=round(rep['total_weighted'] / n, 2), successes=rep['joined_successes'],
                   rows_with_assumed_multiplier=assumed,
                   per_success=cps, per_success_ci95=rep['weighted_per_success_ci95'],
@@ -181,7 +181,7 @@ def _target_block(key, joined, by_key, meta, multipliers, base_key, band, strata
     if f is None or f <= 0:
         cost, cf = None, {}
         out['price_note'] = (f'no multiplier configured for {key!r}: its cost is unknown, not 1.0 '
-                             f'(pass --multipliers \'{{"{key}": <factor>}}\' or set it in limits.json)')
+                             f'(pass --multipliers \'{{{json.dumps(key)}: <factor>}}\' or set it in limits.json)')
     else:
         known = [k for k in rows if usage_known(by_key[k])]  # rowweights holds known rows only; the guard keeps it that way
         cf = {r: sum(units(by_key[k], f, r) for k in known) / n for r in (band[0], 1.0, band[1])}
@@ -200,6 +200,7 @@ def _target_block(key, joined, by_key, meta, multipliers, base_key, band, strata
     elif quality_target is not None:
         q['target'], q['meets_target'] = quality_target, 'no evidence'
     out.update(actual=actual, cost=cost, quality=q)
+    note = ' (baseline partly assumed: some recorded models have no multiplier)' if assumed else ''
     if cost is None:
         out['verdict'] = 'unknown: target has no price'
     elif cps is None:
@@ -215,6 +216,7 @@ def _target_block(key, joined, by_key, meta, multipliers, base_key, band, strata
         out['verdict'] = ('cheaper per verified success (bounded)' if hi_c is not None and hi_c < ref[0] else
                           'more expensive per verified success (bounded)' if lo_c is not None and lo_c > ref[1] else
                           'inconclusive: the ranges overlap')
+    out['verdict'] += note
     return out
 
 
@@ -227,7 +229,7 @@ def compare(tasks, rows, meta, multipliers, targets=None, base=None, band=DEFAUL
         t['_model'] = outcomes._dominant(t, 0)
     by_key = {(r['profile'], r['event_id']): r for r in rows}
     seen = sorted({t['_model'] for t in joined} - set(MIXED))
-    chosen = list(targets) if targets else [m for m in seen if not base or base not in m]
+    chosen = list(targets) if targets else [m for m in seen if not base or not _same_name(m, base)]
     blocks = [_target_block(k, joined, by_key, meta, multipliers, base, band, strata, min_stratum, quality_target, seed, resamples)
               for k in chosen]
     meeting = [b for b in blocks if (b.get('quality') or {}).get('meets_target') == 'meets' and b.get('cost')]
@@ -256,16 +258,20 @@ def _ci(ci, f=_p):
     return '' if not ci else f' [{f(ci[0])}-{f(ci[1])}]'
 
 
+def _s(text):
+    return ''.join(c if c.isprintable() else '?' for c in str(text))
+
+
 def render(d):
     lines = [f"tokenscope counterfactual ({d['label']})",
              f"tasks {d['tasks']} (joined {d['joined']}, unjoined {d['unjoined']}, mixed-model {d['mixed_tasks']}); models seen: "
-             f"{', '.join(d['models_seen']) or 'none'}; base: {d['base']}"]
+             f"{_s(', '.join(d['models_seen'])) or 'none'}; base: {_s(d['base'])}"]
     if d['strata']:
-        lines.append(f"confound adjustment: stratified by label `{d['strata']}` (target needs {d['min_stratum']}+ tasks per stratum)")
+        lines.append(f"confound adjustment: stratified by label `{_s(d['strata'])}` (target needs {d['min_stratum']}+ tasks per stratum)")
     for b in d['targets']:
-        lines += ['', f"== if on {b['target']}: {b['verdict']}"]
+        lines += ['', f"== if on {_s(b['target'])}: {b['verdict']}"]
         if b.get('price_note'):
-            lines.append(b['price_note'])
+            lines.append(_s(b['price_note']))
         if b.get('actual') is None:
             continue
         a, c, q = b['actual'], b['cost'], b['quality']
@@ -288,7 +294,7 @@ def render(d):
                      + (f" ({q['difference']:+.1%}{_ci(q['difference_ci95'], lambda x: f'{x:+.1%}')})" if q['difference'] is not None else ''))
         adj = q['adjustment']
         if isinstance(adj, dict):
-            lines.append(f"  adjusted for `{adj['label']}`: target {_p(adj['standardised_target_pass_rate'])}{_ci(adj['standardised_target_ci95'])} vs "
+            lines.append(f"  adjusted for `{_s(adj['label'])}`: target {_p(adj['standardised_target_pass_rate'])}{_ci(adj['standardised_target_ci95'])} vs "
                          f"base {_p(adj['base_pass_rate_same_tasks'])} on the same {adj['base_tasks_covered']}/{adj['base_tasks_labelled']} labelled base tasks; "
                          f"{adj['strata_used']} strata used, {adj['strata_dropped']} dropped" + (f" ({adj['note']})" if adj.get('note') else ''))
         elif adj:
@@ -326,13 +332,17 @@ def run(args):
         tasks, _ = (outcomes.load_tasks(args.results, args.format), {}) if args.results else outcomes.load_store(home, args.since)
         mult = {**(sources.load_config(home).get('multipliers') or {}), **(args.multipliers or {})}
         rows, meta = sources.load_requests(home), sources.load_sessions(home)
-        d = compare(tasks, rows, meta, mult, args.to, args.from_, band, args.strata, args.min_stratum, args.quality_target,
-                    args.seed, args.resamples, args.profile)
     except (InputError, outcomes.InputError) as e:
         print(f'tokenscope counterfactual: {e}', file=sys.stderr)
         return 3
-    except (OSError, sqlite3.Error, ValueError) as e:
+    except (OSError, sqlite3.Error, ValueError) as e:  # loading only: a bug in the maths must not read as a data problem
         print(f'tokenscope counterfactual: could not read the ledger or state ({type(e).__name__})', file=sys.stderr)
+        return 3
+    try:
+        d = compare(tasks, rows, meta, mult, args.to, args.from_, band, args.strata, args.min_stratum, args.quality_target,
+                    args.seed, args.resamples, args.profile)
+    except InputError as e:
+        print(f'tokenscope counterfactual: {e}', file=sys.stderr)
         return 3
     print(json.dumps(d, indent=2) if args.json else render(d))
     return 0

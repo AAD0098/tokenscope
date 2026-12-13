@@ -42,10 +42,10 @@ Each moved call is priced at the target's multiplier on its **recorded** tokens,
 prompt cache, so its cache reads are charged as cache writes: the **switch penalty**, on by default. It applies when a call
 moves to another model, when a session's first call is moved, when a call that stays on its recorded model follows a moved
 call (counted separately as `unmoved_calls_on_a_cold_cache`), and to every moved auxiliary call. It ignores a cache that is
-still warm from earlier traffic on the new model (pessimistic). `--no-switch-penalty` turns it off. Calls with unknown
+still warm from earlier traffic on the new model (pessimistic). A model change that is already in the recording, with no moved call on either side, is not charged. A prompt size the ledger did not record matches no size rule. `--no-switch-penalty` turns it off. Calls with unknown
 usage are left out of the prices and counted, never priced at 0; they are still routed, because whether usage was recorded
 is not known before a call. A recorded model with no multiplier counts 1.0 in the actual cost, as elsewhere in tokenscope;
-the number of such calls is printed as a WARNING and reported as `actual_assumed_multiplier_calls`.
+all such priced calls are `actual_assumed_multiplier_calls`, and the moved ones (where the saving is uncertain) `moved_calls_with_assumed_baseline`, which also prints as a WARNING.
 
 ## Quality is not simulated
 

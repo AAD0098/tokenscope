@@ -202,7 +202,7 @@ def test_unknown_usage_calls_are_still_routed_so_later_switch_state_is_not_hinds
 def test_assumed_multiplier_calls_are_counted_and_warned(capsys):
     d = sim([row(0, 's', 'mystery'), row(1, 's', 'big')], pol([dict(when=dict(kind='main'), route_to='small')]))
     d['quality'] = rt.quality_evidence([], [], {}, MULT, d['targets'])
-    assert d['actual_assumed_multiplier_calls'] == 1 and 'WARNING: 1 priced calls' in rt.render(d)
+    assert d['actual_assumed_multiplier_calls'] == 1 and d['moved_calls_with_assumed_baseline'] == 1 and 'WARNING: 1 moved calls' in rt.render(d)
 
 
 def test_missing_start_time_does_not_crash():
@@ -223,3 +223,10 @@ def test_duplicate_keys_and_nan_in_a_policy_file_are_refused(tmp_path):
 def test_unknown_condition_key_is_rejected_by_the_allowlist_alone():
     with pytest.raises(rt.PolicyError, match='unknown condition'):
         pol([dict(when=dict(foo=1), route_to='small')])
+
+
+def test_a_model_change_already_in_the_recording_is_not_charged():
+    rows = [row(0, 's', 'big'), row(1, 's', 'small', read=900), row(2, 's', 'small', read=900)]
+    d = sim(rows, pol([dict(when=dict(kind='auxiliary'), route_to='big')]))  # matches nothing in this traffic
+    assert d['calls_moved'] == 0 and d['switch_penalty_units'] == 0 and d['unmoved_calls_on_a_cold_cache'] == 0
+    assert d['simulated_units'][1] == d['actual_units'] and d['change_pct'][1] == 0.0

@@ -6,8 +6,10 @@ model, prompt size, position in the session). Anything that is only known afterw
 the outcome) is refused, because a policy that peeks at it would look better here than it could ever be live.
 
 Cost: each re-routed row is priced at the target's configured multiplier on its recorded tokens, inside a sensitivity
-band on token volume. A main call that goes to a different model than the session's previous call cannot read that
-model's prompt cache, so its cache reads are charged as writes (switch penalty, on by default, pessimistic).
+band on token volume. A call on a model the session was not on just before cannot read that model's prompt cache, so its
+cache reads are charged as writes (switch penalty, on by default, pessimistic): a main call that moves, a session's first
+call that moves, a call that returns to its recorded model after a moved call, and a moved auxiliary call. A change of
+model that was already in the recording is not charged. A prompt size the ledger did not record matches no size rule.
 Quality: never simulated. The report shows, beside the cost, what the recorded outcomes say about each target model."""
 
 import json
@@ -162,8 +164,8 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
             raise PolicyError(f'no multiplier configured for {t!r}: cannot price it (pass --multipliers \'{{"{t}": <factor>}}\' or set it in limits.json)')
     factor = {t: price_factor(t, multipliers) for t in targets}
     rows = sorted(rows, key=lambda r: (r['started_at'] or 0, r['event_id']))
-    last, count = {}, defaultdict(int)  # session -> previous simulated model / main calls so far
-    per, left_out, assumed, priced, back = {}, 0, 0, 0, 0
+    last, count = {}, defaultdict(int)  # session -> (previous simulated model, whether that call was moved) / main calls so far
+    per, left_out, assumed, assumed_moved, priced, back = {}, 0, 0, 0, 0, 0
     totals = dict(actual=0.0, sim=[0.0, 0.0, 0.0], penalty=0.0)
     by_model = defaultdict(lambda: dict(calls=0, prompt_tokens=0, actual=0.0))
     lo, hi = band
@@ -184,9 +186,11 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
         moves = target is not None and not _same(target, model)
         effective = target if moves else model
         if main and sid:  # state follows every earlier call, in the window or not; None = first call of the session
-            prev, last[sid] = last.get(sid), effective
-            # a call on a model the session was not on just before cannot read that model's cache (moving away AND moving back)
-            cold = switch_penalty and ((prev is not None and not _same(prev, effective)) or (prev is None and moves))
+            prev, prev_moved = last.get(sid, (None, False))
+            last[sid] = (effective, moves)
+            # a call on a model the session was not on just before cannot read that model's cache: moving away, and moving
+            # back after a moved call. A model change that is already in the recording (neither call moved) is not charged.
+            cold = switch_penalty and ((prev is None and moves) or (prev is not None and not _same(prev, effective) and (moves or prev_moved)))
         else:  # auxiliary or sessionless: nothing carries over, so a moved call starts cold
             cold = switch_penalty and moves
         if (r['started_at'] or 0) < since_ts:
@@ -211,6 +215,7 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
         p = per.setdefault(rid, dict(rule=rid, route_to=target, calls=0, actual=0.0, sim=[0.0, 0.0, 0.0], penalty=0.0))
         p['calls'] += 1
         p['actual'] += actual
+        assumed_moved += price_factor(model, multipliers) is None
         for i, ratio in enumerate((lo, 1.0, hi)):
             p['sim'][i] += raw * ratio
             totals['sim'][i] += raw * ratio
@@ -228,7 +233,7 @@ def simulate(rows, meta, multipliers, policy, since=None, band=DEFAULT_BAND, swi
     # simulated_units / change_pct are ordered (token-ratio low, 1.0, token-ratio high)
     return dict(schema=SCHEMA, label=LABEL, policy=policy['name'], token_ratio_band=list(band), switch_penalty=switch_penalty,
                 calls_priced=priced, calls_unknown_usage_left_out=left_out, calls_moved=sum(p['calls'] for p in per.values()),
-                actual_assumed_multiplier_calls=assumed, actual_units=round(totals['actual'], 2),
+                actual_assumed_multiplier_calls=assumed, moved_calls_with_assumed_baseline=assumed_moved, actual_units=round(totals['actual'], 2),
                 simulated_units=rounded(totals['sim']), change_pct=[change(s) for s in totals['sim']],
                 share_of_actual_units_moved=None if not totals['actual'] else round(moved / totals['actual'], 4),
                 switch_penalty_units=round(totals['penalty'], 2), unmoved_calls_on_a_cold_cache=back, rules=rules,
@@ -267,8 +272,8 @@ def render(d):
              f"band {d['simulated_units'][0]:,.0f}-{d['simulated_units'][2]:,.0f}, {cell(d['change_pct'][0])} to {cell(d['change_pct'][2])})"]
     if d['unmoved_calls_on_a_cold_cache']:
         lines.append(f"{d['unmoved_calls_on_a_cold_cache']:,} calls that stay on their recorded model follow a moved call and pay the cache penalty")
-    if d['actual_assumed_multiplier_calls']:
-        lines.append(f"WARNING: {d['actual_assumed_multiplier_calls']:,} priced calls ran on a model with no multiplier and count 1.0 in the actual and in the saving")
+    if d['moved_calls_with_assumed_baseline']:
+        lines.append(f"WARNING: {d['moved_calls_with_assumed_baseline']:,} moved calls ran on a model with no multiplier; their baseline counts 1.0, so the saving on them is not known")
     lines.append(f"quality gate: {q['gate'].upper()} (savings are not a result until this reads verified)")
     for r in d['rules']:
         lines.append(f"  {r['rule']:<14} -> {r['route_to']:<22} moved {r['calls_moved']:>6,}  actual {r['actual_units']:>11,.0f}  "
@@ -291,18 +296,22 @@ def run(args):
             raise InputError('--since filters the outcome store; it cannot be combined with --results')
         mult = {**(sources.load_config(home).get('multipliers') or {}), **(args.multipliers or {})}
         rows, meta = sources.load_requests(home, args.profile), sources.load_sessions(home)
-        sim = simulate(rows, meta, mult, policy, time.time() - args.days * 86400, band, not args.no_switch_penalty)
         try:
             tasks = (outcomes.load_tasks(args.results, args.format) if args.results else outcomes.load_store(home, args.since)[0])
         except outcomes.NoOutcomes:
             tasks = []
         all_rows = sources.load_requests(home)  # outcome joins follow delegation across every profile
-        sim['quality'] = quality_evidence(tasks, all_rows, meta, mult, sim['targets'], args.quality_target, args.profile)
     except (InputError, outcomes.InputError) as e:
         print(f'tokenscope route: {e}', file=sys.stderr)
         return 3
-    except (OSError, sqlite3.Error, ValueError) as e:
+    except (OSError, sqlite3.Error, ValueError) as e:  # loading only: a bug in the maths must not read as a data problem
         print(f'tokenscope route: could not read the ledger or state ({type(e).__name__})', file=sys.stderr)
+        return 3
+    try:
+        sim = simulate(rows, meta, mult, policy, time.time() - args.days * 86400, band, not args.no_switch_penalty)
+        sim['quality'] = quality_evidence(tasks, all_rows, meta, mult, sim['targets'], args.quality_target, args.profile)
+    except (InputError, outcomes.InputError) as e:
+        print(f'tokenscope route: {e}', file=sys.stderr)
         return 3
     print(json.dumps(sim, indent=2) if args.json else render(sim))
     return 0
