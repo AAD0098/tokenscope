@@ -1,6 +1,7 @@
 """Read-only loaders over every Hermes profile (ledgers + state.db). Fail soft; never emits prompts or replies."""
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -282,8 +283,49 @@ def load_tool_results(home, only=None, since=None, big_tokens=20_000):
     out = []
     for _, db in _each_state(home, only):
         try:
-            args, fams = {}, {}  # tool_call id -> path argument (read_file) / command family (terminal)
-            for tc, in db.execute("SELECT tool_calls FROM messages WHERE role='assistant' AND tool_calls IS NOT NULL"):
+            cols = {r[1] for r in db.execute('PRAGMA table_info(messages)')}
+            flag = '_compressed_summary' if '_compressed_summary' in cols else '0'
+            act = 'active = 1' if 'active' in cols else '1 = 1'  # older schemas have no active column
+            seq = {}
+            for sid, role, name, cid, n, ts, mid, summ in db.execute(
+                    f"SELECT session_id, role, tool_name, tool_call_id, length(content), timestamp, id, {flag} FROM messages "
+                    f"WHERE {act} AND (role IN ('tool','assistant') OR {flag} = 1) ORDER BY session_id, timestamp, id"):
+                seq.setdefault(sid, []).append(('boundary' if summ else role, name, cid, n or 0, ts, mid))
+            big = {sid for sid, items in seq.items() if any(r == 'tool' and n // 4 >= big_tokens for r, _, _, n, *_ in items)}
+            # ONE scan of the assistant rows (messages has no session_id index, so a query per session would rescan the
+            # whole table each time), ordered by session so only ONE session's word sets are ever held in memory.
+            args, fams = {}, {}  # tool_call id -> path (read_file) / command family (terminal)
+            fix = []  # (row, tool_call_id): path/family are filled after every session was read, as a call may sit in another one
+
+            def build(sid, items, atext):
+                # One backward pass per session (was a slice + scan per tool result, quadratic): assistant turns after
+                # each result up to the next compression boundary, and the 'unreferenced' words accumulated newest first.
+                rows, later_n, cut, later, seen = [], 0, False, set(), False
+                for k in range(len(items) - 1, -1, -1):
+                    role, name, cid, n, ts, mid = items[k]
+                    if role == 'boundary':
+                        later_n, cut = 0, True
+                    elif role == 'assistant':
+                        later_n += 1
+                        later |= atext.get(mid, set())
+                        seen = True
+                    elif role == 'tool' and name and not (since is not None and (ts or 0) < since):
+                        row = dict(session=sid, tool=name, chars=n, ts=ts, later_calls=later_n, bounded=cut, path=None)
+                        if name == 'terminal':
+                            row['family'] = 'other'
+                        fix.append((row, cid))
+                        if n // 4 >= big_tokens:
+                            content = db.execute('SELECT content FROM messages WHERE id=?', (mid,)).fetchone()[0]
+                            row['unreferenced'] = _unreferenced(content, later) if seen else None
+                        rows.append(row)
+                rows.reverse()
+                out.extend(rows)
+
+            def scan(sid, mid, c, tc, atext):
+                if sid in big:
+                    atext[mid] = _words(((c or '') + ' ' + (tc or '')).replace('\\\\', '/').replace('\\', '/').lower())
+                if tc is None:
+                    return
                 try:
                     for call in json.loads(tc):
                         fn = call.get('function') or {}
@@ -299,46 +341,25 @@ def load_tool_results(home, only=None, since=None, big_tokens=20_000):
                                 for key in filter(None, (call.get('id'), call.get('call_id'))):
                                     args[key] = path.replace('\\', '/')
                 except (ValueError, TypeError, AttributeError):
-                    continue
-            cols = {r[1] for r in db.execute('PRAGMA table_info(messages)')}
-            flag = '_compressed_summary' if '_compressed_summary' in cols else '0'
-            act = 'active = 1' if 'active' in cols else '1 = 1'  # older schemas have no active column
-            seq = {}
-            for sid, role, name, cid, n, ts, mid, summ in db.execute(
-                    f"SELECT session_id, role, tool_name, tool_call_id, length(content), timestamp, id, {flag} FROM messages "
-                    f"WHERE {act} AND (role IN ('tool','assistant') OR {flag} = 1) ORDER BY session_id, timestamp, id"):
-                seq.setdefault(sid, []).append(('boundary' if summ else role, name, cid, n or 0, ts, mid))
-            big = {sid for sid, items in seq.items() if any(r == 'tool' and n // 4 >= big_tokens for r, _, _, n, *_ in items)}
-            atext = {}
-            for sid in big:
-                for mid, c, tc in db.execute(f"SELECT id, content, tool_calls FROM messages WHERE session_id=? AND role='assistant' "
-                                             f"AND {act}", (sid,)):
-                    atext[mid] = _words(((c or '') + ' ' + (tc or '')).replace('\\\\', '/').replace('\\', '/').lower())
-            unref = {}  # (sid, index) -> bool|None; later words accumulate once per session, newest first
-            for sid in big:
-                later, seen = set(), False
-                for k in range(len(seq[sid]) - 1, -1, -1):
-                    role, _, _, n, _, mid = seq[sid][k]
-                    if role == 'assistant':
-                        later |= atext.get(mid, set())
-                        seen = True
-                    elif role == 'tool' and n // 4 >= big_tokens:
-                        content = db.execute('SELECT content FROM messages WHERE id=?', (mid,)).fetchone()[0]
-                        unref[sid, k] = _unreferenced(content, later) if seen else None
-            for sid, items in seq.items():
-                for k, (role, name, cid, n, ts, mid) in enumerate(items):
-                    if role != 'tool' or not name or (since is not None and (ts or 0) < since):
-                        continue
-                    rest = items[k + 1:]
-                    cut = next((j for j, it in enumerate(rest) if it[0] == 'boundary'), None)
-                    later = sum(it[0] == 'assistant' for it in (rest if cut is None else rest[:cut]))
-                    row = dict(session=sid, tool=name, chars=n, ts=ts, later_calls=later, bounded=cut is not None,
-                               path=args.get(cid))
-                    if name == 'terminal':
-                        row['family'] = fams.get(cid, 'other')
-                    if n // 4 >= big_tokens:
-                        row['unreferenced'] = unref.get((sid, k))
-                    out.append(row)
+                    return
+
+            done = set()
+            for sid, rows in itertools.groupby(
+                    db.execute(f"SELECT session_id, id, content, tool_calls FROM messages WHERE role='assistant' AND {act} "
+                               "ORDER BY session_id, id"), key=lambda r: r[0]):
+                atext = {}
+                for _, mid, c, tc in rows:
+                    scan(sid, mid, c, tc, atext)
+                if sid in seq:
+                    build(sid, seq[sid], atext)
+                    done.add(sid)
+            for sid, items in seq.items():  # sessions with no assistant row (tool-only): nothing to look up
+                if sid not in done:
+                    build(sid, items, {})
+            for row, cid in fix:
+                row['path'] = args.get(cid)
+                if 'family' in row:
+                    row['family'] = fams.get(cid, 'other')
         except sqlite3.Error:
             continue
     return out
