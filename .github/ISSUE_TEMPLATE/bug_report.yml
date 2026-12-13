@@ -16,21 +16,21 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      placeholder: "1. hermes tokenscope ...\n2. ..."
+      placeholder: "1. tokenscope ingest claude-code\n2. tokenscope profile\n3. ..."
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: TokenScope version
-      description: From `hermes plugins show tokenscope` or plugin.yaml.
+      description: From `pipx list`, `pip show tokenscope` or `hermes plugins show tokenscope`.
     validations:
       required: true
   - type: input
     id: hermes
     attributes:
-      label: Hermes version and OS
-      placeholder: Hermes v1.0.0, Windows 11
+      label: Agent, its version, and OS
+      placeholder: Claude Code on macOS 15 / Hermes v1.0.0 on Windows 11
     validations:
       required: true
   - type: textarea
