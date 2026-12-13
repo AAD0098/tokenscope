@@ -292,10 +292,14 @@ def load_tool_results(home, only=None, since=None, big_tokens=20_000):
                     f"WHERE {act} AND (role IN ('tool','assistant') OR {flag} = 1) ORDER BY session_id, timestamp, id"):
                 seq.setdefault(sid, []).append(('boundary' if summ else role, name, cid, n or 0, ts, mid))
             big = {sid for sid, items in seq.items() if any(r == 'tool' and n // 4 >= big_tokens for r, _, _, n, *_ in items)}
-            # ONE scan of the assistant rows (messages has no session_id index, so a query per session would rescan the
-            # whole table each time), ordered by session so only ONE session's word sets are ever held in memory.
-            args, fams = {}, {}  # tool_call id -> path (read_file) / command family (terminal)
-            fix = []  # (row, tool_call_id): path/family are filled after every session was read, as a call may sit in another one
+            # ONE ordered walk over the assistant rows (messages has no session_id index, so a query per session would
+            # rescan the whole table each time). The sorter only carries (session_id, id, active); each row's text is then
+            # fetched by primary key, and `content` only for sessions that have a big result, so no message text sits in
+            # SQLite's sort buffer or temp files and only ONE session's word sets are held in memory.
+            args, fams = {}, {}  # (session, tool_call id) -> path (read_file) / command family (terminal)
+            args_any, fams_any = {}, {}  # same, by call id alone: fallback when a result's call sits in another session
+            fix = []  # (row, tool_call_id): path/family are filled once every session was read
+            built = {}  # session -> its result rows; emitted in session order after all DB work succeeded
 
             def build(sid, items, atext):
                 # One backward pass per session (was a slice + scan per tool result, quadratic): assistant turns after
@@ -319,47 +323,51 @@ def load_tool_results(home, only=None, since=None, big_tokens=20_000):
                             row['unreferenced'] = _unreferenced(content, later) if seen else None
                         rows.append(row)
                 rows.reverse()
-                out.extend(rows)
+                built[sid] = rows
 
-            def scan(sid, mid, c, tc, atext):
-                if sid in big:
-                    atext[mid] = _words(((c or '') + ' ' + (tc or '')).replace('\\\\', '/').replace('\\', '/').lower())
-                if tc is None:
-                    return
+            def calls(sid, tc):
                 try:
                     for call in json.loads(tc):
                         fn = call.get('function') or {}
+                        keys = list(filter(None, (call.get('id'), call.get('call_id'))))
                         if fn.get('name') == 'terminal':
                             a = fn.get('arguments')
                             a = json.loads(a or '{}') if isinstance(a, str) else a
                             fam = command_family((a or {}).get('command') if isinstance(a, dict) else None)
-                            for key in filter(None, (call.get('id'), call.get('call_id'))):
-                                fams[key] = fam
+                            for key in keys:
+                                fams[sid, key] = fams_any[key] = fam
                         if fn.get('name') == 'read_file':
                             path = (json.loads(fn.get('arguments') or '{}') or {}).get('path')
                             if isinstance(path, str):
-                                for key in filter(None, (call.get('id'), call.get('call_id'))):
-                                    args[key] = path.replace('\\', '/')
+                                for key in keys:
+                                    args[sid, key] = args_any[key] = path.replace('\\', '/')
                 except (ValueError, TypeError, AttributeError):
                     return
 
-            done = set()
-            for sid, rows in itertools.groupby(
-                    db.execute(f"SELECT session_id, id, content, tool_calls FROM messages WHERE role='assistant' AND {act} "
-                               "ORDER BY session_id, id"), key=lambda r: r[0]):
+            fetch_all = 'SELECT content, tool_calls FROM messages WHERE id=?'
+            fetch_calls = 'SELECT NULL, tool_calls FROM messages WHERE id=?'
+            for sid, group in itertools.groupby(
+                    db.execute(f"SELECT session_id, id, {act} FROM messages WHERE role='assistant' ORDER BY session_id, id"),
+                    key=lambda r: r[0]):
                 atext = {}
-                for _, mid, c, tc in rows:
-                    scan(sid, mid, c, tc, atext)
+                for _, mid, active in group:
+                    c, tc = db.execute(fetch_all if sid in big else fetch_calls, (mid,)).fetchone()
+                    if sid in big and active:  # an inactive row's text never counts as "later"; its calls still resolve results
+                        atext[mid] = _words(((c or '') + ' ' + (tc or '')).replace('\\\\', '/').replace('\\', '/').lower())
+                    if tc is not None:
+                        calls(sid, tc)
                 if sid in seq:
                     build(sid, seq[sid], atext)
-                    done.add(sid)
             for sid, items in seq.items():  # sessions with no assistant row (tool-only): nothing to look up
-                if sid not in done:
+                if sid not in built:
                     build(sid, items, {})
             for row, cid in fix:
-                row['path'] = args.get(cid)
+                key = row['session'], cid
+                row['path'] = args.get(key, args_any.get(cid))
                 if 'family' in row:
-                    row['family'] = fams.get(cid, 'other')
+                    row['family'] = fams.get(key, fams_any.get(cid, 'other'))
+            for sid in seq:
+                out.extend(built[sid])
         except sqlite3.Error:
             continue
     return out
