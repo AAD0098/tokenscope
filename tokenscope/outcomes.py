@@ -40,6 +40,10 @@ class InputError(ValueError):
     pass
 
 
+class NoOutcomes(InputError):
+    """No outcome store, or no outcomes in the window: nothing recorded yet, not a malformed input."""
+
+
 class StoreError(OSError):
     """The store directory or lock cannot be used (exit 3, never 'id already recorded')."""
 
@@ -274,7 +278,7 @@ def load_store(home, since_days=None):
     """(tasks, stats). Duplicate ids (a crash or an older tool) keep the LAST line and are counted."""
     path = store_path(home)
     if not path.is_file():
-        raise InputError(f'no outcome store at {path}; record outcomes with `tokenscope outcome record|run` or pass --results')
+        raise NoOutcomes(f'no outcome store at {path}; record outcomes with `tokenscope outcome record|run` or pass --results')
     try:
         lines = _read_text(path, 'utf-8-sig').split('\n')  # not splitlines(): U+2028 etc. are not line ends
     except (OSError, UnicodeDecodeError) as e:
@@ -291,7 +295,7 @@ def load_store(home, since_days=None):
         stats['future_recorded_at'] = sum(t['recorded_at'] is not None and t['recorded_at'] > now + CLOCK_SLACK for t in tasks)
         tasks = [t for t in tasks if t['recorded_at'] is not None and cut <= t['recorded_at'] <= now + CLOCK_SLACK]
     if not tasks:
-        raise InputError(f'no outcomes in {path}' + (f' recorded in the last {since_days:g} days' if since_days is not None else ''))
+        raise NoOutcomes(f'no outcomes in {path}' + (f' recorded in the last {since_days:g} days' if since_days is not None else ''))
     return tasks, stats
 
 

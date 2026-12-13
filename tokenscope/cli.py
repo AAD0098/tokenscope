@@ -487,6 +487,23 @@ def main(argv=None):
         if name == 'windows':
             sub.add_argument('--limit-5h', type=_positive_int, help='weighted units allowed per 5h (unknown if omitted)')
             sub.add_argument('--limit-week', type=_positive_int, help='weighted units allowed per week (unknown if omitted)')
+    pf = commands.add_parser('profile', help='profiler report: where the agent context went, repeated reads, costly sessions (read-only)')
+    pf.add_argument('--days', type=_positive, default=7, help='last N days (default 7)')
+    pf.add_argument('--session', help='per-call timeline of one session (id or 8-character hash prefix)')
+    pf.add_argument('--top', type=_positive_int, default=5, help='rows per section (default 5)')
+    pf.add_argument('--results', type=Path, action='append', help='outcome result file (repeatable); default: the outcome store')
+    pf.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"opus": 1.67}')
+    pf.add_argument('--json', action='store_true')
+    pf.add_argument('--profile', action='append', help='only these profiles (default: all)')
+    pf.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    dm = commands.add_parser('demo', help='write a deterministic, clearly synthetic Hermes home (for screenshots, docs, tests)')
+    dm.add_argument('--out', type=Path, required=True, help='directory to write (must be empty, or a previous demo with --force)')
+    dm.add_argument('--seed', type=int, default=7)
+    dm.add_argument('--days', type=_positive_int, default=5, help='days of data (default 5)')
+    dm.add_argument('--anchor', choices=('now', 'fixed'), default='now',
+                    help='now: data ends at the current time (default); fixed: a constant epoch, byte-reproducible')
+    dm.add_argument('--now', type=float, help='explicit end-of-data epoch (overrides --anchor)')
+    dm.add_argument('--force', action='store_true', help='replace a previous demo directory')
     ex = commands.add_parser('export', help='offline export of ledger rows: csv, jsonl or OTLP/JSON (OTel GenAI spans)')
     ex.add_argument('--format', choices=('csv', 'jsonl', 'otlp-json'), required=True)
     ex.add_argument('--out', type=Path, help='write here atomically (default: stdout)')
@@ -667,6 +684,10 @@ def main(argv=None):
         report = check(args.state_db, args.ledger, args.session, args.day, params, since=args.since)
         print(json.dumps(report, indent=2))
         return EXIT_CODES[report['verdict']]
+    if args.command in ('profile', 'demo'):
+        from . import demo, profile
+
+        return {'profile': profile, 'demo': demo}[args.command].run(args)
     if args.command == 'record':
         return _record(args)
     if args.command == 'eval':
