@@ -397,7 +397,7 @@ def test_profile_collect_results_sources(tmp_path):
 
 
 def _hermes_home(home):
-    """A Hermes default-profile ledger row plus a state.db with a big read_file result, beside any Claude ledger."""
+    """A Hermes default-profile ledger row plus a state.db with a tool result, beside any Claude ledger."""
     from tokenscope.core import record
 
     record(home / 'tokenscope' / 'ledger.sqlite3', 'post_api_request',
@@ -432,7 +432,8 @@ def test_profile_source_claude_code_excludes_hermes_rows_and_results(tmp_path, c
     proj, home = _cc_home(tmp_path)
     _hermes_home(home)
     assert main(['profile', '--source', 'hermes', '--home', str(home), '--json']) == 0
-    assert 'hermes_only_tool' in json.dumps(json.loads(capsys.readouterr().out)['consumers'])  # the fixture is visible
+    seen = json.loads(capsys.readouterr().out)
+    assert 'hermes_only_tool' in json.dumps(seen['consumers']) and seen['calls'] >= 1  # the fixture is visible
     assert main(['profile', '--source', 'claude-code', '--claude-dir', str(proj), '--home', str(home), '--json']) == 0
     d = json.loads(capsys.readouterr().out)
     assert d['profiles'] == ['agent:claude-code'] and d['calls'] == 2
@@ -463,9 +464,9 @@ def test_profile_claude_code_commands_never_print_paths_or_commands(tmp_path, ca
     sj = capsys.readouterr().out
     outs += [timeline, sj]
     for o in outs:
-        assert SECRET not in o and f'cat /{SECRET}' not in o
+        assert SECRET not in o
     tools = {t['tool'] for c in json.loads(sj)['timeline'] for t in c['tools']}
-    assert 'Read' in tools  # tool results land between the calls: the transcript session id matches the ledger's
+    assert {'Read', 'Bash'} <= tools  # tool results land between the calls: the transcript session id matches the ledger's
 
 
 def test_profile_source_all_without_claude_dir(tmp_path, capsys):  # review 5
