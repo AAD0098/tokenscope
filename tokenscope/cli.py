@@ -432,8 +432,12 @@ def main(argv=None):
     parser.add_argument('--db', type=Path, help='override profile ledger path')
     parser.add_argument('--version', action='version', version=f'tokenscope {_version()}')
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('stats', 'status', 'doctor'):
-        commands.add_parser(name)
+    for name, help_text in (
+        ('stats', 'summarize recorded token usage'),
+        ('status', 'show ledger and observer status'),
+        ('doctor', 'check ledger integrity and journal mode'),
+    ):
+        commands.add_parser(name, help=help_text)
     al = commands.add_parser('alert', help='show or switch the context-cost alert for the main chat (on/off/status)')
     al.add_argument('state', nargs='?', choices=('on', 'off', 'status'), default='status')
     al.add_argument('--auto-file', choices=('on', 'off'),
@@ -565,7 +569,8 @@ def main(argv=None):
     x.add_argument('name')
     x.add_argument('--json', action='store_true')
     x.add_argument('--control', help='unaffected profile for the neutral-control check (default: busiest other profile)')
-    task_commands = commands.add_parser('task').add_subparsers(dest='action', required=True)
+    task = commands.add_parser('task', help='inspect or export requests for a task')
+    task_commands = task.add_subparsers(dest='action', required=True)
     for action in ('inspect', 'export'):
         select = task_commands.add_parser(action).add_mutually_exclusive_group(required=True)
         select.add_argument('task_id', nargs='?')
@@ -677,7 +682,7 @@ def main(argv=None):
     cc.add_argument('--dry-run', action='store_true', help='map and validate only; write nothing')
     cc.add_argument('--json', action='store_true', help='print the counts as JSON')
     cc.add_argument('--home', type=Path, help=home_help)
-    pc = commands.add_parser('pilot-check')
+    pc = commands.add_parser('pilot-check', help='compare recorded Hermes sessions with ledger coverage')
     pc.add_argument('--state-db', type=Path, required=True)
     pc.add_argument('--ledger', type=Path, action='append', required=True,
                     help="this profile's ledger first; repeat for other profiles' ledgers (delegated children)")
