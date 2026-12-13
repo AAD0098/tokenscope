@@ -139,6 +139,10 @@ def test_cli_report_and_toggle(tmp_path, capsys):
 
 
 def test_fingerprints_expire_with_retention(tmp_path, monkeypatch):
+    from tokenscope import observer as observer_module
+    # Shutdown housekeeping is optional and skipped when the final flush leaves too little of FINAL_FLUSH_S (2 s);
+    # a slow CI host opening the ledger hit that. Widen the deadline so the test checks pruning, not host speed.
+    monkeypatch.setattr(observer_module, 'FINAL_FLUSH_S', 14.0)
     path = tmp_path / 'l.sqlite3'
     now = time.time()
     monkeypatch.setattr(time, 'time', lambda: now)
