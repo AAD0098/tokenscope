@@ -626,6 +626,36 @@ def main(argv=None):
     oc.add_argument('--group-by', type=_group_by, metavar='model|profile|kind|label:KEY', help='per-group blocks (see docs/outcomes.md)')
     oc.add_argument('--profile', action='append', help='only these profiles for time-window joins; session joins always follow delegation across profiles (default: all)')
     oc.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    cf = commands.add_parser('counterfactual', help='estimate what the recorded tasks would have cost on another model, with the quality evidence beside it')
+    cf.add_argument('--to', action='append', metavar='MODEL', help='target model (repeatable; substring of its name, needs a multiplier); default: every model seen')
+    cf.add_argument('--from', dest='from_', metavar='MODEL', help='base: tasks dominated by this model (default: every task not dominated by the target)')
+    cf.add_argument('--results', type=Path, action='append', help='result file (repeatable); default: the outcome store written by `tokenscope outcome`')
+    cf.add_argument('--format', choices=('auto', 'jsonl', 'junit', 'promptfoo'), default='auto')
+    cf.add_argument('--since', type=_positive, metavar='DAYS', help='store only: rows recorded in the last DAYS days')
+    cf.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"opus": 1.67}; the target must have one')
+    cf.add_argument('--token-ratio', default='0.75,1.25', metavar='LOW,HIGH', help='sensitivity band on token volume on the target (default 0.75,1.25; an assumption)')
+    cf.add_argument('--strata', metavar='KEY', help='outcome label to stratify by: compare pass rates within each value (task type, task id), re-weighted to the base tasks')
+    cf.add_argument('--min-stratum', type=_positive_int, default=5, help='target tasks a stratum needs to count (default 5)')
+    cf.add_argument('--quality-target', type=_unit, help='pass rate a target must clearly reach (Wilson lower bound) to be called meeting it')
+    cf.add_argument('--seed', type=int, default=0, help='bootstrap seed (default 0)')
+    cf.add_argument('--resamples', type=_positive_int, default=2000, help='bootstrap resamples (default 2000)')
+    cf.add_argument('--json', action='store_true')
+    cf.add_argument('--profile', action='append', help='only these profiles for time-window joins (default: all)')
+    cf.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    rt = commands.add_parser('route', help='offline routing-policy simulation over recorded traffic (never routes anything)').add_subparsers(dest='route', required=True)
+    rs = rt.add_parser('simulate', help='replay recorded calls through a JSON routing policy; cost change with the quality evidence beside it')
+    rs.add_argument('policy', type=Path, help='policy JSON: {"rules": [{"id", "when": {...}, "route_to": MODEL}], "default": MODEL|null}')
+    rs.add_argument('--days', type=_positive, default=14, help='price calls from the last N days (default 14)')
+    rs.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"haiku": 0.3}; every routed model needs one')
+    rs.add_argument('--token-ratio', default='0.75,1.25', metavar='LOW,HIGH', help='sensitivity band on token volume on the target (default 0.75,1.25; an assumption)')
+    rs.add_argument('--no-switch-penalty', action='store_true', help='do not charge cache reads as writes when a session changes model')
+    rs.add_argument('--results', type=Path, action='append', help='outcome result file (repeatable); default: the outcome store')
+    rs.add_argument('--format', choices=('auto', 'jsonl', 'junit', 'promptfoo'), default='auto')
+    rs.add_argument('--since', type=_positive, metavar='DAYS', help='store only: rows recorded in the last DAYS days')
+    rs.add_argument('--quality-target', type=_unit, help='pass rate each target model must clearly reach before the policy counts as verified')
+    rs.add_argument('--json', action='store_true')
+    rs.add_argument('--profile', action='append', help='only these profiles (default: all)')
+    rs.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     ot = commands.add_parser('outcome', help='record outcomes (tests, exit codes, reviews) in the outcome store').add_subparsers(
         dest='outcome', required=True)
     for name, hlp in (('record', 'append one outcome to <home>/tokenscope/outcomes.jsonl'),
@@ -737,6 +767,14 @@ def main(argv=None):
         from . import outcomes
 
         return outcomes.run_outcome(args)
+    if args.command == 'counterfactual':
+        from . import counterfactual
+
+        return counterfactual.run(args)
+    if args.command == 'route':
+        from . import routing
+
+        return routing.run(args)
     if args.command in ('check', 'outcomes', 'budgets'):
         from . import budgets, gate, outcomes
 
