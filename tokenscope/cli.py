@@ -656,6 +656,16 @@ def main(argv=None):
     rs.add_argument('--json', action='store_true')
     rs.add_argument('--profile', action='append', help='only these profiles (default: all)')
     rs.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    cs = commands.add_parser('cache-sim', help='offline semantic-cache simulation: redundant traffic, what a cache would have saved, cost of wrong hits (builds no cache)')
+    cs.add_argument('--days', type=_positive, default=30, help='turns from the last N days (default 30)')
+    cs.add_argument('--thresholds', default='1.0,0.9,0.8,0.7', metavar='LIST', help='comma list of similarity thresholds in (0, 1]; 1.0 = exact only (default 1.0,0.9,0.8,0.7)')
+    cs.add_argument('--ttl-hours', default='168', help='a match must be at most this old (default 168; an assumption)')
+    cs.add_argument('--include-followups', action='store_true', help='also simulate turns that are not the first of their session (their answer depends on history)')
+    cs.add_argument('--include-tool-turns', action='store_true', help='also simulate turns where the assistant called tools')
+    cs.add_argument('--answer-agree', default='0.5', help='headline cut-off in [0, 1]: recorded answers with word-set Jaccard below it count as a wrong hit (default 0.5; 0.3 and 0.7 are always reported too)')
+    cs.add_argument('--json', action='store_true')
+    cs.add_argument('--profile', action='append', help='only these profiles (default: all)')
+    cs.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     ot = commands.add_parser('outcome', help='record outcomes (tests, exit codes, reviews) in the outcome store').add_subparsers(
         dest='outcome', required=True)
     for name, hlp in (('record', 'append one outcome to <home>/tokenscope/outcomes.jsonl'),
@@ -775,6 +785,10 @@ def main(argv=None):
         from . import routing
 
         return routing.run(args)
+    if args.command == 'cache-sim':
+        from . import cachesim
+
+        return cachesim.run(args)
     if args.command in ('check', 'outcomes', 'budgets'):
         from . import budgets, gate, outcomes
 

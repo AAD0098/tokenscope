@@ -37,7 +37,7 @@ These need Phase 1 outcome data and Phase 2 replay to be credible.
 
 - **Counterfactual model comparisons.** *Shipped in 0.7.0 as `tokenscope counterfactual` ([docs](docs/counterfactual.md)); the paired-run design in `docs/counterfactual-design.md` is still unrun.* Estimate what a different model would have cost and how it would have performed on the same recorded tasks. Offline replay first; the confounds (task difficulty, context drift, non-determinism) are documented and the output is reported as a bounded estimate, not a promise.
 - **Model routing.** *Offline simulation shipped in 0.7.0 as `tokenscope route simulate` ([docs](docs/routing.md)); a recommender and any live routing are not built.* Evaluate and recommend policies that send each request to the cheapest model that meets a quality target. Start with offline simulation against recorded traffic; any live routing is a separate, opt-in component.
-- **Semantic caching.** Measure how much traffic is redundant and what a cache would have saved, including the cost of wrong hits. Mutable or tool-dependent requests are excluded by default.
+- **Semantic caching.** *Measurement shipped as `tokenscope cache-sim` ([docs](docs/cache-sim.md)); no cache is built.* Measure how much traffic is redundant and what a cache would have saved, including the cost of wrong hits. Mutable or tool-dependent requests are excluded by default.
 - **Context compression experiments.** Measure the quality cost of pruning, summarising or compressing context, per task type, before recommending any setting.
 
 ## Phase 4: Integrations

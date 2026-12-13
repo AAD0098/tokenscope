@@ -4,6 +4,9 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+### Added
+- `tokenscope cache-sim [--days 30] [--thresholds 1.0,0.9,0.8,0.7] [--ttl-hours 168] [--include-followups] [--include-tool-turns] [--answer-agree 0.5] [--json]`: offline measurement of how much recorded traffic is redundant and what a semantic cache would have saved, net of an estimated cost for wrong hits (answer-divergence proxy). Follow-ups, tool-dependent and mutable turns are excluded by default and counted by reason; unknown usage is counted, never priced 0; output holds no message text, hashes or session ids. Builds no cache; `schema: tokenscope.cachesim.v1`. See `docs/cache-sim.md`.
+
 ## [0.7.0] - 2026-12-13
 
 Phase 2 of [ROADMAP.md](ROADMAP.md): standard plumbing, and the first two Phase 3 items (offline only).

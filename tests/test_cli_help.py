@@ -23,7 +23,7 @@ def test_top_level_help_explains_command(command, description):
     assert run.stderr == ''
 
 
-@pytest.mark.parametrize('command', [['counterfactual'], ['route', 'simulate']])
+@pytest.mark.parametrize('command', [['counterfactual'], ['route', 'simulate'], ['cache-sim']])
 def test_new_command_help_renders(command):
     # argparse %-formats help strings: a bare % only fails on some Python builds, so render every new command's help
     run = subprocess.run([sys.executable, '-m', 'tokenscope', *command[:2], '--help'],

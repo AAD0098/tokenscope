@@ -121,6 +121,7 @@ All commands are read-only and cover every profile. Add `--json` for machine-rea
 | `hermes tokenscope eval run\|compare\|list` | Run a task suite against one configuration, then compare two runs on pass rate, cost, wall time and TTFC with intervals; exits 1 on regression, 4 on inconclusive with `--strict` ([docs/eval.md](docs/eval.md)) |
 | `hermes tokenscope counterfactual [--to M] [--from M] [--strata KEY]` | Estimate what recorded tasks would have cost on another model, with the target's observed pass rate beside it; cost bands, break-even pass rate, confounds listed; offline, a bounded estimate ([docs/counterfactual.md](docs/counterfactual.md)) |
 | `hermes tokenscope route simulate POLICY.json` | Replay recorded calls through a JSON routing policy (only pre-call information allowed); cost change in weighted units with a cache switch penalty, quality evidence and a verified/not-verified gate; never routes anything ([docs/routing.md](docs/routing.md)) |
+| `hermes tokenscope cache-sim [--thresholds LIST] [--ttl-hours H] [--json]` | Measure how much recorded traffic is redundant and what a semantic cache would have saved net of estimated wrong hits; follow-ups, tool-dependent and mutable turns excluded by default and counted; text never printed; builds no cache ([docs/cache-sim.md](docs/cache-sim.md)) |
 | `hermes tokenscope status` / `doctor` | Is the ledger healthy? Any rows dropped? |
 | `hermes tokenscope help` | Everything else (experiments, what-if simulation, pilot check) |
 
