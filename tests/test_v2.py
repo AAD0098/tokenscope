@@ -513,3 +513,21 @@ def test_distinctive_scans_distinct_lines_same_tokens():
     assert edge.index('abcdefghij12345.py') == 399_990
     assert sources.distinctive(edge) == whole_text(edge) == ['keep_me.py']
     assert 'abcdefghij12345.py' in sources._PATHISH.findall(edge)  # so the cut, not the patterns, dropped it
+
+
+def test_load_requests_columns_skips_ledger_without_requests_table(tmp_path):
+    from tokenscope import sources
+    home = make_home(tmp_path)
+    broken = home / 'profiles' / 'empty' / 'tokenscope' / 'ledger.sqlite3'
+    broken.parent.mkdir(parents=True)
+    sqlite3.connect(broken).close()  # a ledger file with no requests table
+    rows = sources.load_requests(home, columns=('started_at', 'kind'))
+    assert rows and {r['profile'] for r in rows} == {r['profile'] for r in sources.load_requests(home)} - {'empty'}
+
+
+def test_distinctive_cap_ties_are_deterministic():
+    from tokenscope import sources
+    tokens = [f'file{i:03d}.py' for i in range(50)]  # 50 equal-length tokens
+    a = sources.distinctive(' '.join(tokens), cap=5)
+    b = sources.distinctive(' '.join(reversed(tokens)), cap=5)
+    assert a == b == tokens[:5]

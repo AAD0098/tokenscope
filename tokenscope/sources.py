@@ -80,6 +80,7 @@ def load_requests(home, only=None, since=None, columns=None):
                     continue
                 if columns:
                     have = {r[1] for r in db.execute('PRAGMA table_info(requests)')}
+                    have = {h.lower() for h in have}
                     if have and not set(columns) <= have:  # no table at all: the query below fails and the ledger is skipped
                         raise ValueError(f"ledger of profile {name} lacks column(s): {', '.join(sorted(set(columns) - have))}")
                 q = f"SELECT {sel} FROM requests WHERE outcome = 'success' AND started_at IS NOT NULL" + (
