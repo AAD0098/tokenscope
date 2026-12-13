@@ -208,3 +208,38 @@ def test_cli_session_straddling_window_is_not_truncated(tmp_path, capsys, monkey
     assert main(['profile', '--home', str(out), '--days', '1', '--session', sid8(sid), '--json']) == 0
     assert json.loads(capsys.readouterr().out)['totals']['calls'] == n  # all calls, though some precede the window
     assert seen['calls'] > 0
+
+
+def test_profile_reads_only_its_columns_with_identical_output(tmp_path, capsys, monkeypatch):
+    """profile loads a column subset; the report must equal the one built from every ledger column (aggregate, session,
+    and with the outcome join), so a field the report starts reading cannot silently turn into a missing key."""
+    from tokenscope import sources
+    out = tmp_path / 'h'
+    assert main(['demo', '--out', str(out), '--now', '1780000000', '--days', '3']) == 0
+    monkeypatch.setattr(profile.time, 'time', lambda: 1780000000 + 3600)
+    seen = []
+    real = sources.load_requests
+
+    def spy(home, only=None, since=None, columns=None):
+        seen.append(columns)
+        return real(home, only, since, columns=columns if monkeypatch_full[0] else None)
+
+    monkeypatch_full = [True]
+    monkeypatch.setattr(profile.sources, 'load_requests', spy)
+
+    def run(*argv):
+        capsys.readouterr()
+        assert main(['profile', '--home', str(out), '--json', *argv]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    import sqlite3
+    with sqlite3.connect(out / 'tokenscope' / 'ledger.sqlite3') as db:
+        sid = db.execute('SELECT session_id FROM requests GROUP BY session_id ORDER BY COUNT(*) DESC LIMIT 1').fetchone()[0]
+    for argv in (('--days', '5'), ('--days', '5', '--session', sid8(sid))):
+        monkeypatch_full[0] = True
+        subset = run(*argv)
+        assert seen[-1] == profile.COLUMNS
+        monkeypatch_full[0] = False
+        assert run(*argv) == subset
+    assert set(profile.COLUMNS) <= {'event_id', 'kind', 'session_id', 'model', 'started_at', 'ended_at', 'input_tokens',
+                                    'output_tokens', 'cached_input_tokens', 'cache_write_tokens'}

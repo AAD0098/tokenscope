@@ -370,6 +370,11 @@ def resolve_session(rows, arg):
                   else f'session {arg!r} is ambiguous ({len(hits)} matches); give more characters')
 
 
+# the only ledger columns profile (and the outcome join it feeds) read: loading just these keeps ~10 of 21 fields per call
+COLUMNS = ('event_id', 'kind', 'session_id', 'model', 'started_at', 'ended_at', 'input_tokens', 'output_tokens',
+           'cached_input_tokens', 'cache_write_tokens')
+
+
 def _load_outcomes(home, args, rows, meta, mult):
     from . import outcomes
 
@@ -398,7 +403,7 @@ def run(args):
     since = time.time() - args.days * 86400
     cfg = sources.load_config(home)
     mult = {**(cfg.get('multipliers') or {}), **(args.multipliers or {})}
-    rows, meta = sources.load_requests(home, only, since), sources.load_sessions(home)
+    rows, meta = sources.load_requests(home, only, since, columns=COLUMNS), sources.load_sessions(home)
     results = collect_results(home, only, since, source, claude_dir)
     session = None
     if args.session:
@@ -407,7 +412,7 @@ def run(args):
             print(f'tokenscope profile: {why}', file=sys.stderr)
             return 2
         # the session may straddle the window edge: its own rows and results are loaded without the cutoff
-        rows, results = sources.load_requests(home, only, None), collect_results(home, only, None, source, claude_dir)
+        rows, results = sources.load_requests(home, only, None, columns=COLUMNS), collect_results(home, only, None, source, claude_dir)
         d = build(rows, meta, results, days=args.days, session=session, multipliers=mult, top=args.top)
     else:
         report, note = _load_outcomes(home, args, rows, meta, mult)
