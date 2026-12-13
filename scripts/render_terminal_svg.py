@@ -46,7 +46,8 @@ BAR = 28
 FONT = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
-ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]")
+# XML 1.0 forbids these: C0 controls except tab/newline/CR, DEL, and the U+FFFE/U+FFFF noncharacters
+ILLEGAL = {c: None for c in [*range(0, 9), 11, 12, *range(14, 32), 127, 0xFFFE, 0xFFFF]}
 
 
 class RenderError(Exception):
@@ -55,7 +56,7 @@ class RenderError(Exception):
 
 def clean(text: str) -> str:
     """Remove ANSI sequences and characters that are not legal in XML 1.0."""
-    return ILLEGAL.sub("", ANSI.sub("", text))
+    return ANSI.sub("", text).translate(ILLEGAL)
 
 
 def sandbox_env(box: str, cols: int) -> dict:
