@@ -89,7 +89,7 @@ def tools(home, only=None, days=7, now=None):
 def waste(home, only=None, days=7, now=None):
     now = now or time.time()
     since = now - days * 86400
-    d = attrib.waste_report(sources.load_requests(home, _only(only), since),
+    d = attrib.waste_report(sources.load_requests(home, _only(only), since, columns=attrib.WASTE_COLUMNS),
                             sources.load_tool_results(home, _only(only), since))
     return dict(days=days, heuristic_note=d['heuristic_note'], estimate_note='tokens are chars/4 or ledger counts: estimates',
                 findings=[dict(what=f['kind'].replace('_', ' '), kind=f['kind'], count=f['count'], tokens=f['tokens'],

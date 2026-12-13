@@ -13,8 +13,8 @@ Windows 11, Python 3.13, one process per command, `scripts/bench_cli.py` (peak w
 | --- | --- | --- |
 | `profile` (7 days) | 2.0 s | 129 MB |
 | `today`, `week` | 1.8 s, 1.9 s | 107 MB, 110 MB |
-| `tools` (all 365 days) | 7.8 s (was 45 s) | 99 MB (was 126 MB) |
-| `waste` (all 365 days) | 8.1 s (was 45 s) | 182 MB (was 209 MB) |
+| `tools` (all 365 days) | 2.5 s (was 45 s) | 106 MB (was 126 MB) |
+| `waste` (all 365 days) | 2.5 s (was 45 s) | 132 MB (was 209 MB) |
 | `sessions`, `models`, `windows`, `latency`, `trend`, `anomalies` | 0.1 to 0.3 s | 43 to 57 MB |
 | `ingest claude-code` (2.1 GB of transcripts) | 7.0 s | 153 MB |
 | `waste --source claude-code` (2.1 GB) | 5.1 s | 165 MB |
@@ -23,7 +23,7 @@ Memory stays roughly flat as data grows because transcripts are streamed line by
 
 ## Where the time goes
 
-`tools`, `waste` and `profile` need the size of every tool result plus, for results over 20,000 tokens, a scan for identifiers that later turns mention (the "unreferenced" test). That scan reads the result text once and is bounded at 400,000 characters per result. It is now skipped for results outside the requested window, which is why a 7-day `profile` is much faster than a 365-day `waste`.
+`tools`, `waste` and `profile` need the size of every tool result plus, for results over 20,000 tokens, a scan for identifiers that later turns mention (the "unreferenced" test). That scan reads the result text once and is bounded at 400,000 characters per result. It is now skipped for results outside the requested window, which is why a 7-day `profile` is much faster than a 365-day `waste`. Each distinct line is scanned once, so repeated lines cost nothing: the demo's tool output is highly repetitive, so expect the saving on real output to be smaller. `waste` also loads only the five ledger columns it reads, not every column of every call.
 
 ## Measure it yourself
 

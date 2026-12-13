@@ -476,3 +476,36 @@ def test_load_tool_results_same_call_id_in_two_sessions_prefers_own_session(tmp_
     from tokenscope.sources import load_tool_results
     rows = load_tool_results(home, big_tokens=20000)
     assert {r['session']: r['path'] for r in rows} == {'a': '/a.py', 'b': '/b.py'}
+
+
+def test_load_requests_columns_subset_matches_full_rows(tmp_path):
+    from tokenscope import attrib, sources
+    home = make_home(tmp_path)
+    full = sources.load_requests(home)
+    cols = attrib.WASTE_COLUMNS
+    part = sources.load_requests(home, columns=cols)
+    assert len(part) == len(full) > 0
+    assert all(set(r) == {*cols, 'profile'} for r in part)
+    assert [{k: r[k] for k in (*cols, 'profile')} for r in full] == part  # same rows, same order
+    with pytest.raises(ValueError):
+        sources.load_requests(home, columns=('started_at FROM requests; --',))
+    # waste_report reads only WASTE_COLUMNS: same findings from the narrow rows
+    assert attrib.waste_report(part, []) == attrib.waste_report(full, [])
+
+
+def test_distinctive_scans_distinct_lines_same_tokens():
+    from tokenscope import sources
+
+    def whole_text(text, cap=5000):  # the original: both patterns over the whole text
+        found = {t.lower() for rx in (sources._PATHISH, sources._IDISH) for t in rx.findall(text[:400_000]) if len(t) >= 6}
+        return sorted(found, key=len, reverse=True)[:cap]
+
+    atoms = ['a.py', 'data.json', 'abc123def456', 'x-1234567890-y', '\n', '\n', '\r\n', ' ', 'foo_bar.c', '-', '.', 'é.txt',
+             '1' * 12, 'tok-en-9', 'a' * 70 + '1', '\t', '/usr/lib/libz.so.1', 'ID0123456789']
+    import random
+    rng = random.Random(7)
+    for _ in range(1500):
+        t = ''.join(rng.choice(atoms) for _ in range(rng.randint(0, 60)))
+        assert sorted(sources.distinctive(t)) == sorted(whole_text(t)), repr(t)
+    edge = ('ab.py\n' * 70000)[:399_997] + 'zz1234567890.py'  # token straddling the 400k cut
+    assert sorted(sources.distinctive(edge)) == sorted(whole_text(edge))

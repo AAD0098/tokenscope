@@ -155,7 +155,7 @@ def _v2(args):
                          [f"  tree {t['tree']}  sessions {t['sessions']}  weighted {_num(t['weighted'])}"
                           + _left_out(t['unknown_usage_rows']) for t in data['delegation_trees']])
     elif args.command == 'waste':
-        rows = sources.load_requests(home, only, since)
+        rows = sources.load_requests(home, only, since, columns=attrib.WASTE_COLUMNS)
         if args.source == 'claude-code':  # request findings must describe the same source as the tool findings
             rows = [r for r in rows if r['profile'] == 'agent:claude-code']
         data = attrib.waste_report(rows, _tool_results(args, home, only, since, args.threshold),
