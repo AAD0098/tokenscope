@@ -63,7 +63,6 @@ def test_matches_reference(tmp_path, seed):
         want = load_tool_results_reference(home, None, since, big)
         got = sources.load_tool_results(home, None, since, big)
         assert got == want
-    assert want or seed  # at least some seeds produce rows (checked below)
 
 
 def test_generator_produces_rows(tmp_path):
