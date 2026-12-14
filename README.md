@@ -234,7 +234,10 @@ Then add the "Hermes token usage" block above to that agent's rules file (`.curs
 
 ## Privacy and security
 
-- **Local only.** Data lives in SQLite files under your Hermes home. TokenScope opens no network connections and sends no telemetry.
+- **Local only.** Data lives in SQLite files under your Hermes home. TokenScope makes no outbound network connections and sends no telemetry. The only listener is the opt-in OTLP receiver (`tokenscope otlp-receiver`), which you start yourself and which binds loopback only.
+- **What it reads outside its own folder, read-only.** Hermes' `state.db` and session files (reports), and Claude Code transcripts under `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`) only when you run `ingest claude-code` or pass `--source claude-code`. It never reads `.env`, `auth.json` or any credential store.
+- **Commands it runs for you.** `outcome run`, `eval run` and `compress-experiment run` execute the commands you give them, with your environment, so they can call models and spend quota (`compress-experiment run` refuses without `--confirm-spend` when a task calls a model). Those commands never inherit Hermes' `HERMES_YOLO_MODE`, and a suite cannot set it, so a Hermes they start still asks for approval. The commands themselves run because you asked for them. Nothing else spawns a process.
+- **Background work.** One in-process writer thread that stops when Hermes unloads the plugin. No process outlives Hermes.
 - **Metadata, not content.** It stores model names, token counts, timings, profile names and session ids, never prompts, responses or credentials. Tool-result *sizes* are measured by opening Hermes' own `state.db` read-only. The text is compared in memory and never copied into the ledger.
 - **Listens, never steers.** It writes its own ledger and settings in `tokenscope/` folders, and handoff files in the chat's `.hermes-handoff/` folder when an alert fires (it adds that folder to the clone's local `.git/info/exclude` so it is never committed). The full list is in [SECURITY.md](SECURITY.md).
 - **Never runs your repo's code.** The handoff helper reads `.git/HEAD` and refs as plain files and never runs `git`, so a repo's hooks or config cannot execute through it.

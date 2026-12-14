@@ -74,6 +74,9 @@ def _task(t, seen):
         raise SuiteError(f"{t['id']}.llm: expected true or false")
 
 
+NO_INHERIT, child_env = outcomes.NO_INHERIT, outcomes.child_env  # approval-bypass filter (catalog rule 12)
+
+
 def validate(s):
     """The suite dict if it is well formed; SuiteError otherwise. Unknown keys are rejected at every level."""
     if not isinstance(s, dict) or set(s) - TOP or not TOP <= set(s):
@@ -88,6 +91,8 @@ def validate(s):
         raise SuiteError('config.env: expected {NAME: string}')
     if any('\0' in v for v in env.values()) or len({k.upper() for k in env}) != len(env):
         raise SuiteError('config.env: NUL in a value, or names that differ only by case')
+    if any(k.upper() in NO_INHERIT for k in env):
+        raise SuiteError('config.env: HERMES_YOLO_MODE cannot be set by a suite (it would skip Hermes approvals)')
     if not isinstance(s['tasks'], list) or not s['tasks']:
         raise SuiteError('tasks: expected a non-empty list')
     seen = set()
@@ -252,7 +257,9 @@ def run_suite(home, suite_path, label=None, run_id=None, show=False, extra_env=N
     if any(not identifier(k) or not isinstance(v, str) or '\0' in v for k, v in extra_env.items()) \
             or len({k.upper() for k in cfg_env}) != len(cfg_env):
         raise SuiteError('extra env: expected {NAME: string} without NUL, and no names that differ only by case from config.env')
-    env = {**os.environ, **cfg_env}
+    if any(k.upper() in NO_INHERIT for k in extra_env):
+        raise SuiteError('extra env: HERMES_YOLO_MODE cannot be set (it would skip Hermes approvals)')
+    env = {**child_env(), **cfg_env}
     base, started, attempts, n = Path(suite_path).resolve().parent, time.time(), [], {}
     for task in suite['tasks']:
         for _ in range(task.get('repeats', 1)):

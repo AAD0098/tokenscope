@@ -74,7 +74,7 @@ jobs:
             echo '```'
             echo
             echo "Verify a downloaded asset: \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`."
-            echo "Full history: [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/$TAG/CHANGELOG.md)."
+            echo "Full history: https://github.com/${GITHUB_REPOSITORY}/blob/$TAG/CHANGELOG.md"
           } >> notes.md
           mv notes.md tooling/
           cat tooling/notes.md

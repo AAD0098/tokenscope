@@ -27,10 +27,11 @@ gh attestation verify tokenscope-0.3.0-py3-none-any.whl --bundle tokenscope-0.3.
 
 TokenScope's promises, so you know what counts as a vulnerability:
 
-- It opens **no network connections** and sends no data anywhere.
+- It makes **no outbound network connections** and sends no data anywhere. The only listener is the opt-in OTLP receiver you start with `tokenscope otlp-receiver`; it refuses any non-loopback address.
 - It **never stores** prompt text, response text, tool output text or credentials in its ledger. The opt-in cache-bust feature (`hermes tokenscope cachebust on`) stores keyed HMAC digests of the system prompt, tool schemas and message history, message and tool counts, and the names of tools added or removed between requests (tool names can include user-chosen MCP server names). With the key file, a digest can confirm a guessed input; without it, it cannot. `cachebust off` deletes the key and the digests. A Hermes already running notices within 5 s of its next model call or housekeeping pass (an `os.stat` of the key and settings files), stops its hook for the rest of that process and deletes the digests it wrote since; it never adopts a new key mid-run. Model calls that start inside that window can still be fingerprinted, and if Hermes exits before noticing, those digests (under the deleted key) stay until retention or the next `off`.
 - It **never changes** a Hermes response, route or setting, and never writes `config.yaml`. The only change to a request is the optional context note added to your next message when a chat gets large (`hermes tokenscope alert off` disables it).
-- It **never executes** code from the repositories it reads: no `git` subprocess and no shell.
+- It **never executes** code from the repositories it reads: no `git` subprocess and no shell. The only processes it starts are the commands you pass to `outcome run`, `eval run` and `compress-experiment run`, which run with your environment minus `HERMES_YOLO_MODE` (a suite cannot set it either) and may spend model quota.
+- It **never reads credentials**: no `.env`, `auth.json`, keychain or vendor login. Outside its own folders it reads, read-only, Hermes' `state.db` and session files, and Claude Code transcripts (`~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`) only when you ask for the `claude-code` source.
 - The dashboard route is read-only and goes through Hermes' own dashboard authentication.
 - It writes files only in these places:
   - `<hermes home>/tokenscope/` and `<profile>/tokenscope/` (ledgers, settings, alert state);

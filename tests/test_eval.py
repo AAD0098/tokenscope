@@ -160,6 +160,23 @@ def test_corrupt_store_refused_and_dotted_run_ids_do_not_collide(tmp_path, capsy
     assert cli(capsys, 'run', s, '--home', home2, '--run-id', 'x.json')[0] == 3
 
 
+def test_yolo_mode_is_not_inherited_by_suite_commands(tmp_path, capsys, monkeypatch):
+    """Catalog rule 12: an agent's approval covers the `eval run` line, not the suite's commands, so YOLO stays behind."""
+    monkeypatch.setenv('HERMES_YOLO_MODE', '1')
+    monkeypatch.setenv('EVAL_KEEP', 'k')
+    code = 'import os, sys; sys.exit(0 if "HERMES_YOLO_MODE" not in os.environ and os.environ.get("EVAL_KEEP") == "k" else 1)'
+    _, m = run_manifest(tmp_path, capsys, [task('t', code)])
+    assert m['attempts'][0]['passed']
+
+
+def test_suite_or_arm_cannot_set_yolo_mode(tmp_path):
+    for name in ('HERMES_YOLO_MODE', 'hermes_yolo_mode'):
+        with pytest.raises(ev.SuiteError):
+            ev.validate(suite([task()], env={name: '1'}))
+    with pytest.raises(ev.SuiteError):
+        ev.run_suite(tmp_path, write(tmp_path, suite([task()])), run_id='r1', extra_env={'HERMES_YOLO_MODE': '1'})
+
+
 def test_nul_cwd_and_env_case_rejected():
     for bad in (suite([task(cwd='/abs')]), suite([task(cwd='../up')]), suite([task(cwd='a\\..\\b')]), suite([task(cwd='C:x')]),
                 suite([{'id': 't', 'cmd': ['a\0b']}]), suite([task()], env={'K': 'a\0b'}), suite([task()], env={'Path': 'a', 'PATH': 'b'})):

@@ -281,11 +281,11 @@ def test_batch_file_refused_on_windows(home, capsys, monkeypatch, tmp_path):
 
 
 def test_signals_map_to_shell_exit_codes(home, monkeypatch):
-    def kb(_):
+    def kb(_, **__):
         raise KeyboardInterrupt
     monkeypatch.setattr(outcomes.subprocess, 'call', kb)
     assert run_cmd(home, 'pass', '--id', 'k') == 130
-    monkeypatch.setattr(outcomes.subprocess, 'call', lambda _: -9)
+    monkeypatch.setattr(outcomes.subprocess, 'call', lambda _, **__: -9)
     assert run_cmd(home, 'pass', '--id', 'sig') == 137
     rows = {r['id']: r for r in map(json.loads, out_file(home).read_text().splitlines())}
     assert rows['k']['passed'] is False and rows['sig']['passed'] is False
@@ -343,3 +343,9 @@ def test_torn_store_line_is_skipped_counted_and_dropped_on_replace(home, capsys)
     assert code == 0 and d['unreadable_lines'] == 1
     assert rec(capsys, home, '--id', 'n', '--failed', '--replace')[0] == 0
     assert [json.loads(x)['id'] for x in out_file(home).read_text().splitlines()] == ['n']
+
+
+def test_run_child_never_sees_yolo_mode(home, monkeypatch):
+    """Catalog rule 12: a Hermes started by `outcome run` still asks for approval."""
+    monkeypatch.setenv('HERMES_YOLO_MODE', '1')
+    assert run_cmd(home, 'import os, sys; sys.exit(0 if "HERMES_YOLO_MODE" not in os.environ else 1)', '--id', 'y') == 0

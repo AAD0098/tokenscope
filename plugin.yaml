@@ -1,5 +1,6 @@
 name: tokenscope
-version: "0.7.0"
+version: "0.8.0"
+requires_hermes: ">=1.0.0"
 description: "See where your tokens go: a local, read-only usage ledger with a CLI, dashboard tab, desktop tab and context alert."
 provides_hooks:
   - post_api_request

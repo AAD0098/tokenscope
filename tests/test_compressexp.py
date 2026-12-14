@@ -461,3 +461,16 @@ def test_plan_states_minimum_pairs_and_default_margin_can_recommend(tmp_path, ca
 def test_compare_returns_early_without_pairs():
     c = cx._compare({}, 0.05, 0, 100, 'x')
     assert c['verdict'] == 'too little data' and c['quality_difference'] is None and c['paired_attempts'] == 0
+
+
+def test_run_children_never_see_yolo_mode_and_an_arm_cannot_set_it(tmp_path, capsys, monkeypatch):
+    """Catalog rule 12: a Hermes started by an arm's command still asks for approval."""
+    monkeypatch.setenv('HERMES_YOLO_MODE', '1')
+    code = 'import os, sys; sys.exit(0 if "HERMES_YOLO_MODE" not in os.environ else 1)'
+    p = setup(tmp_path, [{'id': 'a', 'cmd': [PY, '-c', code], 'llm': False}], task_types={'a': 'code'}, blocks=1)
+    home = tmp_path / 'h'
+    assert cli(capsys, 'run', p, '--home', home)[0] == 0
+    got = [json.loads(f.read_text())['attempts'][0]['passed'] for f in (home / 'tokenscope' / 'eval').glob('*.json')]
+    assert got == [True, True]
+    bad = setup(tmp_path, arms=[{'label': 'full'}, {'label': 'x', 'env': {'HERMES_YOLO_MODE': '1'}}])
+    assert cli(capsys, 'run', bad, '--home', tmp_path / 'h2')[0] == 3

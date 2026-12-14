@@ -4,10 +4,17 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
 ### Added
 - `tokenscope cache-sim [--days 30] [--thresholds 1.0,0.9,0.8,0.7] [--ttl-hours 168] [--include-followups] [--include-tool-turns] [--answer-agree 0.5] [--json]`: offline measurement of how much recorded traffic is redundant and what a semantic cache would have saved, net of an estimated cost for wrong hits (answer-divergence proxy). Follow-ups, tool-dependent and mutable turns are excluded by default and counted by reason; unknown usage is counted, never priced 0; output holds no message text, hashes or session ids. Builds no cache; `schema: tokenscope.cachesim.v1`. See `docs/cache-sim.md`.
 - `tokenscope compress-experiment plan|run|report|list`: paired, order-balanced quality experiment for context compression (pruning, summarising, compressing) over the eval harness. Each arm is applied by your own task command via `TOKENSCOPE_ARM` and the arm's `env`; the report gives per task type pass rate (Wilson), cost per attempt and per verified success, a paired bootstrap quality difference and cost change against the baseline arm, and recommends an arm only for a task type where it is non-inferior and cheaper. `run` needs `--confirm-spend` when any task calls a model. `evalharness.run_suite` gains an `extra_env` argument. `schema: tokenscope.compress.v1`. See `docs/compress-experiment.md`.
 - `tokenscope route recommend --quality-target P [--to MODEL ...] [--holdout-days N] [--write FILE] [--json]`: offline search for a routing policy built on `route simulate` (every evaluation is the simulator). Candidate rules use pre-call features only; a target is admissible only when its recorded outcomes' Wilson lower bound reaches P; greedy composition; recommended only when the high end of the token-ratio band, with the switch penalty on, is still below actual units. In-sample unless `--holdout-days` is given. `--write` saves a policy `route simulate` accepts. Nothing is routed; `schema: tokenscope.route.recommend.v1`. See `docs/routing.md`.
+
+### Changed
+- Security: commands TokenScope runs for you (`outcome run`, `eval run`, `compress-experiment run`) no longer inherit `HERMES_YOLO_MODE`, and a suite or arm that sets it is refused, so a Hermes they start still asks for approval (plugin catalog rule 12).
+- `plugin.yaml` declares `requires_hermes: ">=1.0.0"` (the README's documented floor), so Hermes refuses an install it cannot run, as the plugin catalog requires.
+- README and SECURITY.md now list every behaviour a user should know before installing: the opt-in loopback OTLP receiver, read-only reads of Hermes `state.db` and (on request) Claude Code transcripts, and the commands `outcome run`, `eval run` and `compress-experiment run` execute for you.
 
 ## [0.7.0] - 2026-12-13
 
@@ -138,7 +145,8 @@ First public, self-installable release.
 
 - Observe-only ledger, reporting CLI, dashboard tab, desktop tab and context alert, validated in a three-day live pilot (2,214 of 2,214 calls captured). Manual-copy install only.
 
-[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.8.0
 [0.7.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.7.0
 [0.6.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.6.0
 [0.5.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.5.0
