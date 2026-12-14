@@ -60,8 +60,11 @@ The Python distribution is named **`tokenscope-ai`**, because `tokenscope` on Py
 
 ```bash
 tokenscope demo --out demo          # writes a clearly synthetic Hermes home (no personal data)
+tokenscope optimise --home demo     # what to change, why, and how to verify it
 tokenscope profile --home demo      # where the context went, repeated reads, idle cache rebuilds
 ```
+
+**Find where your agents spend context, understand why, and how to check whether a change helps.** `tokenscope optimise` ranks a handful of findings: long sessions above the hand-off threshold, tool output that keeps being re-sent, broken prompt caches, and failing calls. Each finding says how strong its evidence is (observed, inferred, simulated or verified), what might help, what could go wrong, and how to test the change on your own tasks. Sizes are never added into a savings figure. When the data cannot support a change, for example a model switch with no recorded outcomes, it says so instead of guessing. [How it decides](docs/recommendations.md).
 
 **Hermes Agent** (v1.0 or newer, plus Git). Restart the gateway after installing (`hermes gateway restart`, or close and reopen Hermes), make one chat request, then check it is recording:
 

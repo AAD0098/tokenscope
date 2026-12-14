@@ -33,6 +33,8 @@ The foundation for everything else. Without a trustworthy quality signal, effici
 
 ## Phase 3: Counterfactuals and optimisation experiments
 
+- **Evidence-based recommendations.** *Shipped as `tokenscope optimise` ([docs](docs/recommendations.md)).* Pulls the reports below into ranked findings, each with an evidence level, its risks and a verification plan. It never changes configuration. Still to come: semantic-cache candidates in the fast report (R11), latency-aware findings, workload-normalised anomalies, and Codex/OpenCode adapters feeding the same snapshot.
+
 These need Phase 1 outcome data and Phase 2 replay to be credible.
 
 - **Counterfactual model comparisons.** *Shipped in 0.7.0 as `tokenscope counterfactual` ([docs](docs/counterfactual.md)); the paired-run design in `docs/counterfactual-design.md` is still unrun.* Estimate what a different model would have cost and how it would have performed on the same recorded tasks. Offline replay first; the confounds (task difficulty, context drift, non-determinism) are documented and the output is reported as a bounded estimate, not a promise.

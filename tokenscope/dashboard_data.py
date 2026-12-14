@@ -186,3 +186,22 @@ def recommendations(home, only=None, days=7, now=None, context=True):
     out = dict(days=days, label=LABEL, note='rule-based from measured data; no savings are promised',
                recommendations=[dict(rank=i, **r) for i, r in enumerate(ordered[:MAX_RECS], 1)])
     return with_context(out, home, only, now) if context else out
+
+
+def optimise(home, only=None, days=7, now=None):
+    """The `tokenscope optimise` findings for the dashboard: the engine's own text and numbers, pre-formatted here so the
+    page computes nothing. Scope values are names (tool, profile, model), never paths or session ids."""
+    from . import optimise as op
+    doc = op.build(home, only, days, now)
+    c = doc['coverage']
+    keep = lambda f: dict(  # noqa: E731
+        priority=f['priority'], id=f['id'], rule=f['rule'], status=f['status'], evidence_level=f['evidence_level'],
+        title=f['title'], scope=', '.join(f"{k} {', '.join(v) if isinstance(v, list) else v}" for k, v in f['scope'].items() if k != 'source'),
+        impact=op._impact_line(f), action=f['recommendation']['action'], risk=(f['recommendation']['tradeoffs'] or [None])[0],
+        verify=f['verification'].get('method', '').replace('_', ' '), limitations=f['limitations'][:2],
+        overlaps_with=f['overlaps_with'], inspect=f['inspect'][0])
+    return dict(days=days, label=LABEL, schema=doc['schema'], conclusion=doc['conclusion'],
+                coverage=dict(covered_days=c['covered_days'], requested_days=c['requested_days'],
+                              retention_limited=c['retention_limited'], outcomes_joined=c['outcomes']['joined']),
+                total=len(doc['findings']), findings=[keep(f) for f in doc['findings'][:MAX_RECS]],
+                note='impacts overlap and are not additive; nothing is changed automatically')

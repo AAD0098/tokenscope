@@ -157,7 +157,7 @@ def test_symlinked_ledger_is_refused(api, tmp_path):
 
 def test_route_takes_no_parameters(api):
     assert {(r.path, tuple(r.methods)) for r in api.router.routes} == {
-        (p, ("GET",)) for p in ("/summary", "/overview", "/tools", "/waste", "/context", "/windows", "/recommendations", "/cachebust", "/models", "/sessions", "/trend", "/anomalies")}
+        (p, ("GET",)) for p in ("/summary", "/overview", "/tools", "/waste", "/context", "/windows", "/recommendations", "/optimise", "/cachebust", "/models", "/sessions", "/trend", "/anomalies")}
     assert api.get_summary.__code__.co_argcount == 0
 
 

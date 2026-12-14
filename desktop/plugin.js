@@ -316,6 +316,31 @@ function Recommendations({ res, hideContext }) {
   });
 }
 
+const OPT_STATUS = { verified: "Verified", investigate: "Investigate", experiment: "Experiment first", observation: "Observation", collect_evidence: "Collect evidence" };
+const OPT_LEVEL = { experimentally_verified: "Experimentally verified", observed: "Observed", inferred: "Inferred, cause not verified", simulated: "Simulated, not measured", insufficient_evidence: "Insufficient evidence" };
+function Optimise({ res }) {
+  return h(Async, { res, label: "evidence-based recommendations" }, (d) => {
+    const fs = d.findings || [], cov = d.coverage || {};
+    const head = h("p", { className: "ts-fine" }, cov.covered_days + " of " + cov.requested_days + " days observed" + (cov.retention_limited ? " (retention-limited)" : "") + ". Verified task outcomes: " + (cov.outcomes_joined || "none recorded") + ".");
+    if (!fs.length) return h(Fragment, null, h(Note, { kind: "ok" }, d.conclusion === "no_data" ? "No calls recorded in the last " + d.days + " days." : "No sufficiently supported optimisation recommendation is available."), head);
+    return h(Fragment, null, head,
+      h("ol", { className: "ts-rest ts-opt" }, fs.map((f) => h("li", { key: f.id },
+        h("span", { className: "ts-rank ts-rank-s", "aria-hidden": "true" }, f.priority),
+        h("div", null,
+          h("div", { className: "ts-rest-top" }, h("h3", { className: "ts-rest-title" }, h("span", { className: "ts-sr" }, "Finding " + f.priority + ": "), safe(f.title)),
+            h("span", { className: "ts-conf", "data-kind": f.evidence_level === "observed" || f.evidence_level === "experimentally_verified" ? "measured" : "estimate" }, OPT_STATUS[f.status] || safe(f.status))),
+          h("dl", { className: "ts-ev" }, [["Evidence", OPT_LEVEL[f.evidence_level] || f.evidence_level], f.scope ? ["Scope", f.scope] : null, f.impact ? ["Size", f.impact] : null, ["Verify by", f.verify]]
+            .filter(Boolean).map(([l, v], i) => h("div", { key: i }, h("dd", null, safe(v)), h("dt", null, l)))),
+          h("p", { className: "ts-do ts-do-s" }, "Consider: ", safe(f.action)),
+          f.risk ? h("p", { className: "ts-fine" }, "Risk: " + safe(f.risk)) : null,
+          (f.limitations || []).length ? h("p", { className: "ts-fine" }, "Limits: " + f.limitations.map((x) => safe(x)).join("; ")) : null,
+          f.overlaps_with && f.overlaps_with.length ? h("p", { className: "ts-fine" }, "Shares sessions with " + f.overlaps_with.join(", ") + "; do not add their sizes.") : null,
+          h("p", { className: "ts-fine" }, "Details: ", h("code", null, "tokenscope optimise --explain " + safe(f.id))))))),
+      d.total > fs.length ? h("p", { className: "ts-fine" }, (d.total - fs.length) + " more: run tokenscope optimise --all") : null,
+      h("p", { className: "ts-fine" }, cap1(safe(d.note)) + ". " + safe(d.label)));
+  });
+}
+
 // ---- Context meter ---------------------------------------------------------------------------------------
 // Cap and the soon/now thresholds come from the /context payload; nothing here knows what they are.
 const CTX = { ok: "OK", "handoff soon": "Hand off soon", "handoff now": "Hand off now", idle: "Idle", unknown: "Unknown" };
@@ -522,7 +547,8 @@ function TokenScopePage() {
   const [nonce, setNonce] = useState(0);
   const rec = useApi("recommendations?days=" + DAYS, nonce), ctx = useApi("context", nonce), ov = useApi("overview?days=" + DAYS, nonce);
   const tools = useApi("tools?days=" + DAYS, nonce), waste = useApi("waste?days=" + DAYS, nonce), win = useApi("windows", nonce);
-  const busy = [rec, ctx, ov, tools, waste, win].some((r) => r.phase === "loading");
+  const opt = useApi("optimise?days=" + DAYS, nonce);
+  const busy = [rec, ctx, ov, tools, waste, win, opt].some((r) => r.phase === "loading");
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
   const unavailable = [rec, ov].every((r) => r.data && r.data.status === "unavailable");
   const main = ctx.data && ctx.data.status !== "error" && ctx.data.status !== "unavailable" ? mainChat(ctx.data) : null;
@@ -540,6 +566,7 @@ function TokenScopePage() {
       h("div", { className: "ts-actions" }, h(Button, { onClick: refresh, disabled: busy, "aria-label": "Refresh all sections" }, busy ? "Refreshing\u2026" : "Refresh"))),
     unavailable ? h(Note, { kind: "unavailable" }, "TokenScope could not be loaded by the Hermes backend, so nothing below can be read. See docs/dashboard.md (install).") : null,
     h("div", { className: cls("ts-top", hot && "ts-top-hot") }, hot ? [ctxSec, firstSec] : [firstSec, ctxSec]),
+    h(Section, { id: "opt", title: "What to change, and how to verify it", aside: "tokenscope optimise \u00b7 last " + DAYS + " days" }, h(Optimise, { res: opt })),
     h(Section, { id: "usage", title: "Usage", aside: h("span", { className: "ts-aside-group" }, h("span", { className: "ts-aside-note" }, "Switches this section only. Tools, waste and windows below always cover the last " + DAYS + " days."), h(Toggle, { value: period, onChange: setPeriod })) }, h(Usage, { res: ov, period })),
     h(Section, { id: "tools", title: "Tools that get re-read", aside: "Last " + DAYS + " days" }, h(Tools, { res: tools })),
     wasteListed(waste, skip) ? h("p", { className: "ts-oneline" }, h("strong", null, "Other waste found: "), "none beyond what is listed under What to do first (last " + DAYS + " days).") : null,

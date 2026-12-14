@@ -81,8 +81,10 @@ def first_action(d):
     best = max(d['waste'], key=lambda f: f['tokens'], default=None)
     if best:
         return f"{best['kind'].replace('_', ' ')} ({best['tokens']:,} tokens, worst: {best['worst']}): {best['fix']}"
-    if d['by_model'] and d['by_model'][0][1] >= 50:
-        return f"{d['by_model'][0][0]} is {d['by_model'][0][1]}% of weighted use: route routine work to a cheaper model"
+    if d['by_model'] and d['by_model'][0][1] >= 50:  # usage share alone is no evidence for a model change (optimise R05)
+        model, pct = d['by_model'][0]
+        return (f'{model} is {pct}% of weighted use; usage share alone does not justify a model change '
+                '(record outcomes, then run `tokenscope optimise`)')
     return 'no waste finding in this period; nothing to change first'
 
 

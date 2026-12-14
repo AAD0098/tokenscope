@@ -13,6 +13,7 @@ Windows 11, Python 3.13, one process per command, `scripts/bench_cli.py` (peak w
 | --- | --- | --- |
 | `profile` (7 days) | 2.0 s | 129 MB |
 | `today`, `week` | 1.8 s, 1.9 s | 107 MB, 110 MB |
+| `optimise` (7 days; 30 days) | 2.0 s; 2.2 s | 121 MB; 128 MB |
 | `tools` (all 365 days) | 2.5 s (was 45 s) | 106 MB (was 126 MB) |
 | `waste` (all 365 days) | 2.5 s (was 45 s) | 132 MB (was 209 MB) |
 | `sessions`, `models`, `windows`, `latency`, `trend`, `anomalies` | 0.1 to 0.3 s | 43 to 57 MB |
@@ -20,6 +21,8 @@ Windows 11, Python 3.13, one process per command, `scripts/bench_cli.py` (peak w
 | `waste --source claude-code` (2.1 GB) | 5.1 s | 165 MB |
 
 Memory stays roughly flat as data grows because transcripts are streamed line by line, and tool results are processed one session at a time. Your numbers will differ with disk speed and message size.
+
+`optimise` reads the window once and then runs twelve rules over it in memory. On a real Hermes home (7 days, 12,141 calls, 15 profiles, 3,800 tool results) it took 3.7 s wall and 146 MB peak with `scripts/bench_cli.py`; `profile --days 7` took 3.4 s and 131 MB on the same home. About 3.5 s of that is shared loading: the tool-result scan and shell-command parsing. All twelve rules together take about 0.25 s. A synthetic window of 20,000 calls and 20,000 tool results (`tests/test_optimise.py`) runs the rules in 0.14 s. Semantic-cache simulation is not part of the run (R11). `tokenscope report` now includes the recommendations section, so it pays the same snapshot cost, about 3.5 s on this home. Environment: Windows 11, Python 3.13, laptop NVMe; single runs, not medians.
 
 ## Where the time goes
 

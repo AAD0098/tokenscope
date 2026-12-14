@@ -320,6 +320,11 @@ def get_windows(profile: str | None = None, all_profiles: AllProfiles = False):
     return _v2("windows", profile, all_profiles, 1, lambda d, h, o, n: d.windows(h, o))
 
 
+@router.get("/optimise")
+def get_optimise(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7):
+    return _v2("optimise", profile, all_profiles, days, lambda d, h, o, n: d.optimise(h, o, n))
+
+
 @router.get("/recommendations")
 def get_recommendations(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7):
     return _v2("recommendations", profile, all_profiles, days, lambda d, h, o, n: d.recommendations(h, o, n, context=False),

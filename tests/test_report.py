@@ -33,7 +33,7 @@ def test_self_contained_and_accessible(home):
         assert bad not in out
     assert "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" in out
     assert 'Weighted units are a proxy, not billing.' in out and 'Generated' in out and '2026-12-10 12:00 UTC' in out
-    assert out.count('<caption>') == 4 and '<th scope="col"' in out and '<svg' in out and '<title id="ct">' in out
+    assert out.count('<caption>') == 5 and 'tokenscope optimise --explain R' in out and '<th scope="col"' in out and '<svg' in out and '<title id="ct">' in out
     assert 'prefers-color-scheme:dark' in out and 'font-variant-numeric:tabular-nums' in out and 'overflow-x:auto' in out
     assert 'gradient' not in out.replace('url(#hatch)', '') and 'animation' not in out
 

@@ -5,7 +5,17 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 ## [Unreleased]
 
 ### Added
+- `tokenscope optimise` (alias `optimize`; Hermes: `hermes tokenscope optimise`). One read-only command that answers three questions: what to change in your agent setup, why, and how to verify it. A single bounded snapshot feeds twelve rules (R01–R12) that reuse the existing analyses: tool attribution, repeated reads, profile context and rebuild detection, anomalies, outcomes, counterfactual, budgets and compression experiments.
+  - Each finding carries an evidence level (`observed`, `inferred`, `simulated`, `experimentally_verified` or `insufficient_evidence`), a non-additive impact, overlapping findings, risks, a verification plan and its limitations.
+  - Findings are ranked by status tier, then evidence level, then share of the window. The engine abstains when nothing passes a gate.
+  - Coverage reports retention limits, unknown usage and observation gaps. Per-source capabilities are computed from the data.
+  - JSON follows the new published schema `schemas/recommendations.json` (`tokenscope.recommendations.v1`).
+  - Also shown as a section of the HTML report and the dashboard/desktop tab (new route `GET /optimise`; `/recommendations` is unchanged). Semantic-cache simulation (R11) stays out of the fast report.
+  - See [docs/recommendations.md](docs/recommendations.md).
 - Ledger schema versioning: the ledger now carries `PRAGMA user_version` (`core.LEDGER_SCHEMA_VERSION`, currently 3), and the old additive checks are numbered upgrade steps applied with the stamp in one write transaction. Existing ledgers are recognised by their tables, upgraded only where missing, and stamped. A ledger written by a newer tokenscope is never written: recording is skipped with one warning per process, reports still read it, and `doctor` now shows `schema_version` / `schema_supported` and exits nonzero for it. The versioning policy (ledger version and `tokenscope.X.vN` output tags) is in [docs/core.md](docs/core.md#versioning-policy).
+
+### Changed
+- `today`/`week`: when no waste finding exists and one model is 50% or more of weighted use, the suggested action no longer says "route routine work to a cheaper model". Usage share is no evidence for a model change. The line now points to recording outcomes and `tokenscope optimise`.
 
 ### Fixed
 - Context alert: two chats finishing a call at the same moment could overwrite each other's `alert-state.json` entry, causing a repeated or missed warning. The state update is now serialised by a lock file (`alert-state.json.lock`) with a 0.25 s bounded wait; on timeout or a lock error it falls back to the previous best-effort write, so the hook never blocks or raises. See `docs/context-alert.md`.

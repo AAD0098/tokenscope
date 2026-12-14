@@ -6,6 +6,7 @@
 - [ledger-pilot.md](ledger-pilot.md): per-profile settings, retention, disk admission, named-profile and rollback evidence.
 - [dashboard.md](dashboard.md): dashboard tab, install, what each figure means.
 - [pilot-check.md](pilot-check.md): daily reconciliation check.
+- [recommendations.md](recommendations.md): `optimise`, evidence-based recommendations: what to change, why, and how to verify it ([validation](recommendations-validation.md)).
 - [profile.md](profile.md): `profile`, the efficiency profiler report (where the context went, repeated reads, costly sessions, cost per success).
 - [demo.md](demo.md): `demo`, a deterministic synthetic Hermes home for screenshots, docs and tests.
 - [outcomes.md](outcomes.md): `check` budget gate and `outcomes` cost per verified success.

@@ -555,6 +555,19 @@ def main(argv=None):
                          'claude-code also limits usage to agent:claude-code')
     pf.add_argument('--claude-dir', type=Path, help='Claude Code transcripts (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
     pf.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
+    op = commands.add_parser('optimise', aliases=['optimize'],
+                             help='evidence-based recommendations: what to change, why, and how to verify it (read-only)')
+    op.add_argument('--days', type=_positive, default=7, help='last N days (default 7)')
+    op.add_argument('--top', type=_positive_int, default=5, help='findings shown (default 5; --all for every one)')
+    op.add_argument('--all', action='store_true', help='show every finding')
+    op.add_argument('--explain', metavar='ID', help='full evidence, risks and verification plan for one finding (id or rule, e.g. R03)')
+    op.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"opus": 1.67}')
+    op.add_argument('--json', action='store_true', help='tokenscope.recommendations.v1 JSON (schemas/recommendations.json)')
+    op.add_argument('--profile', action='append', help='only these profiles (default: all)')
+    op.add_argument('--source', choices=('hermes', 'claude-code', 'all'), default='hermes',
+                    help='tool results from Hermes state.db (default), Claude Code transcripts, or both')
+    op.add_argument('--claude-dir', type=Path, help='Claude Code transcripts (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
+    op.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     dm = commands.add_parser('demo', help='write a deterministic, clearly synthetic Hermes home (for screenshots, docs, tests)')
     dm.add_argument('--out', type=Path, required=True, help='directory to write (must be empty, or a previous demo with --force)')
     dm.add_argument('--seed', type=int, default=7)
@@ -820,6 +833,10 @@ def main(argv=None):
         report = check(args.state_db, args.ledger, args.session, args.day, params, since=args.since)
         print(json.dumps(report, indent=2))
         return EXIT_CODES[report['verdict']]
+    if args.command in ('optimise', 'optimize'):
+        from . import optimise
+
+        return optimise.run(args)
     if args.command in ('profile', 'demo'):
         from . import demo, profile
 

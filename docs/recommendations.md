@@ -1,0 +1,188 @@
+# Recommendations: `tokenscope optimise`
+
+`tokenscope optimise` (alias `optimize`, Hermes: `hermes tokenscope optimise`) reads the same ledger, session metadata and tool results as the other reports. It answers one question: **what could you change about your agent setup, why, and how would you check that the change helped?**
+
+The command is read-only. It makes no network or model calls and never changes configuration, routing or context settings. The commands it suggests are fixed strings, and it runs none of them. Weighted units are a proxy, not billing.
+
+```bash
+tokenscope optimise                     # top 5 findings, last 7 days, all profiles
+tokenscope optimise --days 30 --all     # every finding; coverage shows what 30 days really means
+tokenscope optimise --profile coder     # one profile (repeatable)
+tokenscope optimise --explain R03       # full evidence, risks and verification plan (finding id or rule)
+tokenscope optimise --json              # tokenscope.recommendations.v1, schemas/recommendations.json
+tokenscope optimise --source all        # add Claude Code transcripts as a tool-result source
+```
+
+Example output on the synthetic demo home (`tokenscope demo --out demo --days 365 --seed 1`, then `tokenscope optimise --home demo`), cut to the first finding:
+
+```text
+TOKENSCOPE / OPTIMISE
+Last 7 days · hermes · 3 profile(s)
+
+Observed usage
+  57.8M input tokens, 1.5M output tokens
+  92.0% of input was cache reads
+  1,109 recorded calls
+
+Coverage
+  7 of 7 requested days observed
+  0 calls with unknown usage
+  Verified outcomes: 14 joined task(s)
+  6 gap(s) over 12h with no calls (longest 21.0h)
+
+PRIORITY 1  [INVESTIGATE]  R01-5603fa
+  read_file output is a large share of re-sent context
+  Scope: tool read_file
+  estimated context exposure tokens: up to 26.2M (45.3% of window)
+  Evidence: observed
+  Action: Narrow or paginate this tool's output (offsets, filters, result limits, targeted queries) before it enters context.
+  Risk: A narrower result can omit information the task needed, causing extra calls
+  Overlaps 6 other findings (same sessions; do not add)
+  Inspect: tokenscope tools
+```
+
+## How it works
+
+```text
+ledger + state.db + tool results + outcomes + compression experiments   (read once: optimise.Snapshot)
+        -> rules R01..R12 (pure functions of the snapshot; reuse attrib, profile, anomalies, outcomes, counterfactual)
+        -> evidence and eligibility gates inside each rule (thresholds below; abstain when they are not met)
+        -> overlap marking (shared sessions) and deterministic ranking
+        -> tokenscope.recommendations.v1  ->  CLI text, --json, dashboard/desktop section, HTML report section
+```
+
+`tokenscope/optimise.py` is a single module. Each rule is a function `rule(snapshot) -> [finding]`, so it can be tested on its own with `Snapshot.of(rows=..., results=..., ...)` and no ledger. A rule that raises is reported in `rule_errors`, and the other rules still run. Future sources (Codex, OpenCode) add rows and tool results to the snapshot; the rules do not change.
+
+## Categories
+
+| Rule | Category | Fires when | Evidence | Reuses |
+| --- | --- | --- | --- | --- |
+| R01 | `tool_output` | a tool returned >= 3 results over 20K est. tokens, **or** (>= 10 results, mean >= 1K est. tokens, re-read exposure >= 2.5% of window input; at most 2 such tools) | observed (inferred when the "unreferenced" heuristic fired) | `attrib.tool_group`, tool-result loader |
+| R02 | `repeated_reads` | >= 10 re-reads of a file in one session with **identical** size and no compaction boundary in between | inferred | `attrib.READ_TOOLS` |
+| R03 | `context_growth` | a session with >= 10 main calls at/above the hand-off threshold (`limits.json` `handoff_soon`, default 120K) | observed | `summary.limits` |
+| R04 | `cache_rebuilds` | >= 10 rebuilds (>= 30K cache-write tokens) in one association: after an idle gap (> 5 min), or with no gap, no model switch and no context drop | observed (idle) / inferred (unexplained) | `profile._rebuilds` |
+| R05 | `model_allocation` | one model >= 50% of weighted units | insufficient evidence below 30 joined outcomes; else counterfactual: simulated, or "keep" | `counterfactual.compare`, `outcomes.join` |
+| R06 | `delegation` | >= 5 child sessions carrying >= 25% of weighted units | observed (overhead, not waste) | state.db `parent_session_id` |
+| R07 | `failures` | >= 10 failed calls and >= 2% of main calls, or >= 5 failed verified tasks | observed | latency rows (`outcome != success`) |
+| R08 | `anomalies` | the anomaly engine flags a day or session against a non-zero baseline median | observed | `anomalies.report` (modified z, 28-day baseline) |
+| R09 | `budget_pressure` | a configured `limits.json` route budget >= 80% used in a rolling window | observed | `attrib.windows_report` |
+| R10 | `quality_adjusted` | below 30 joined outcomes: always, as "collect evidence"; otherwise when two profiles' bootstrap CIs of weighted-per-success do not overlap | insufficient evidence / inferred | `outcomes.grouped` |
+| R11 | `semantic_cache` | **not in the fast report.** `cache-sim` scans request text and is not bounded enough for a default run; `coverage.not_assessed` says so | | `tokenscope cache-sim` |
+| R12 | `context_compression` | a **completed** `compress-experiment` recommends an arm (non-inferior within its predeclared margin) | experimentally verified | `compressexp.report` (max 5 experiments) |
+
+R11 is deliberately deferred: running it would make the default command slow and depend on prompt text. Latency is reported in coverage as not assessed; `tokenscope latency` has the numbers.
+
+### Why the old summary fallback changed
+
+`today`/`week` used to say "*model* is N% of weighted use: route routine work to a cheaper model" whenever one model passed 50%. Usage share says nothing about whether another model would do the same work as well. The line now reads "usage share alone does not justify a model change (record outcomes, then run `tokenscope optimise`)". R05 suggests a model experiment only when 30 or more verified outcomes exist and the counterfactual shows a bounded cheaper option. Even then it says *experiment first*, never *switch*. Everything else in `today`/`week` is unchanged: they do not run the full engine, which keeps them fast.
+
+## Evidence levels
+
+| Level | Meaning | Example |
+| --- | --- | --- |
+| `experimentally_verified` | A completed paired experiment passed a predeclared non-inferiority margin on its own task suite | R12 |
+| `observed` | A directly measured condition. Says nothing about whether it was unnecessary | 12 sessions ran >= 10 calls above 120K tokens |
+| `inferred` | A pattern with other possible explanations | identical-size re-reads; cache rebuilds with no visible cause |
+| `simulated` | An offline model of a hypothetical change | counterfactual re-pricing |
+| `insufficient_evidence` | No meaningful conclusion; the action is to collect evidence | 3 joined outcomes, need 30 |
+
+There are no confidence percentages. Evidence level and size are separate fields.
+
+## Ranking
+
+Findings are sorted by a fixed key, not a score:
+
+1. **Status tier**: `verified` → `investigate` → `experiment` → `observation` → `collect_evidence`. A finding is `investigate` when it touches >= 1% of the window's input tokens (or weighted units for R03); otherwise it is an `observation`. R05/R10 with too few outcomes are `collect_evidence`.
+2. **Evidence level**, strongest first.
+3. **Measured sizes before upper bounds** (`chars/4 × later calls` estimates rank after observed values).
+4. **Share of its own window total** (input tokens or weighted units). Shares of different totals are not one scale. They only break ties between findings that already match on tier, evidence and size basis. No unit is converted.
+5. Rule, then id, for determinism.
+
+The text view shows 5 findings (`--top N`, `--all`). The dashboard and report show the top 5.
+
+## Overlaps: never add the sizes
+
+Large tool results, repeated reads, long sessions and cache rebuilds often describe **the same calls**. Every impact has `additive: false`. `overlaps_with` lists other findings that share at least half of the smaller finding's sessions. No total is computed anywhere. An exposure of "up to 26M tokens" is the size of the context those results occupied on later calls. It is not what removing them would save. Most of it was cache reads, which weighted units already discount.
+
+## Coverage and retention
+
+`coverage` records:
+
+- the requested window and the observed one (`covered_days` starts at the ledger's earliest row);
+- `retention_limited`;
+- calls with unknown usage, and calls with no cache fields;
+- failed calls recorded;
+- gaps over 12 hours with no calls. An idle user and an inactive observer look the same, so a gap is not proof of either.
+
+The observer keeps 7 days by default (`TOKENSCOPE_RETENTION_SECONDS`). `--days 30` on a 7-day ledger is reported as about 7 covered days, not 30, and the anomaly baseline is only scored where days are covered.
+
+## Source capabilities
+
+`capabilities` is computed from the data in the window, not from a static table:
+
+| Capability | Hermes | Claude Code (ingested) | SDK / OTLP |
+| --- | --- | --- | --- |
+| Token usage | per call | per response | per event, if sent |
+| Cache accounting | route-dependent (`partial` when some routes omit it) | where the transcript records it | if sent |
+| Tool attribution | state.db tool results | transcripts, with `--source claude-code` / `all` | unavailable |
+| Delegation | state.db parent sessions | unavailable | unavailable |
+| Failed calls | observer hook (`api_request_error`) | unavailable | unavailable |
+| Verified outcomes | only when recorded (`tokenscope outcome`, `eval`) | same | same |
+| Provider billing | not established | not established | not established |
+
+"Unavailable" means this run found none. Rules that need a missing capability return nothing: for example, R06 needs `parent` metadata and R07 needs failed calls. They never infer a value.
+
+## Verification and experiments
+
+Each finding carries a `verification` block. For actionable findings this is a suggested paired comparison:
+
+- baseline and treatment;
+- the workload ("same task suite for both arms");
+- the outcome measure (pass/fail from `tokenscope outcome run` or `eval`);
+- `success_metric` (usually weighted units per verified success);
+- a predeclared non-inferiority margin;
+- confounders;
+- relevant commands.
+
+`automatic` is always `false`. The engine never starts an experiment: `eval` and `compress-experiment run` spend model quota and require `--confirm`. Historical outcomes on different tasks never count as verification, and neither does a routing gate passing for a target model.
+
+## Statistics and limits
+
+- Outcome-based rules need `outcomes.min_reliable_n` (30) joined tasks. Intervals come from `outcomes` (bootstrap 95% CI, Wilson for pass rates) and are not recomputed here.
+- R10 compares several profiles. One non-overlapping pair can appear by chance, and the finding says so. Profiles do different work, so it is reported as an *experiment*, not a conclusion.
+- `chars / 4` token estimates are labelled `estimate` or `upper_bound`; they are not provider token accounting.
+- Cache rebuilds after idle gaps are an *association*. The provider does not report cache expiry, so a cause is never stated. When a call reads at least 90% of the previous prompt from cache, the large write is a big append, not a rebuild, and is not counted.
+- Without workload or outcome data, an anomaly can be more successful work. The finding says that.
+
+## JSON
+
+Schema: [`schemas/recommendations.json`](../schemas/recommendations.json) (`tokenscope.recommendations.v1`, JSON Schema 2020-12).
+
+- Top level: `schema`, `label`, `generated_at`, `window_days`, `source`, `profiles`, `observed`, `coverage`, `capabilities`, `findings`, `conclusion`, `rule_errors`, `notes`.
+- `conclusion`: one of `recommendations`, `observations_only`, `no_supported_recommendation` or `no_data`.
+- Each finding: `id` (`R03-bfbbcd`; stable for the same rule and subject), `rule`, `priority`, `category`, `title`, `status`, `evidence_level`, `scope`, `observation`, `impact`, `recommendation`, `verification`, `limitations`, `inspect`, `overlaps_with`.
+- `impact` holds `{metric, value, qualifier, basis, additive:false}`.
+- Unknown values are `null`. Non-finite numbers raise an error instead of being written.
+
+New optional fields can be added within v1. Removing or renaming a field needs `v2`.
+
+The dashboard route `GET /api/plugins/tokenscope/optimise?days=7` returns a pre-formatted subset with the top 5 findings; the page performs no calculation. The existing `/recommendations` route and its contract are unchanged.
+
+## Privacy and security
+
+- Read-only SQLite access, no writes, no network, no model calls, no subprocesses (a test fails if `subprocess` is called).
+- Tool, profile, model, error and file names are untrusted. `optimise.clean` replaces control, bidi and line-separator characters and caps length for terminal and JSON output. The HTML report escapes every cell, and the dashboard renders text nodes only.
+- Scope never contains paths or raw session ids. Sessions appear as 8-character sha256 prefixes and files as base names only (R02 `worst_file`).
+- Suggested commands are constants in the code, never built from log text.
+
+## Troubleshooting
+
+| Message | Meaning |
+| --- | --- |
+| `No calls recorded in this window` | Empty or missing ledger for these profiles; check `tokenscope status` or pass `--home`. |
+| `No sufficiently supported optimisation recommendation is available` | Data exists, but nothing passed a rule's evidence gate. This is a valid result. |
+| `No change is recommended yet` | Only observations or evidence-collection items. |
+| `Rules that failed: R08 (…)` | One rule hit unexpected data; the others ran. Please report it with `--json` output. |
+| `(retention-limited)` | The window is longer than the ledger. |
+
+Real-environment results: [recommendations-validation.md](recommendations-validation.md).
