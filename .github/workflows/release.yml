@@ -3,6 +3,12 @@ name: release
 # Pushing a tag vX.Y.Z publishes a GitHub release for it. To (re)publish an existing tag, run this
 # workflow by hand from main with that tag (`gh workflow run release.yml -f tag=vX.Y.Z`).
 # The checker, test pins and build toolchain always come from main, so old tags release the same way.
+#
+# PyPI (distribution `tokenscope-ai`) is uploaded by the `pypi` job with Trusted Publishing (OIDC, no stored token),
+# from the same build the GitHub release carries. If that upload fails (e.g. the publisher was not set up yet), fix it
+# and re-run the failed job (`gh run rerun <run-id> --failed`): a re-run reuses this run's files, whereas a new run would
+# rebuild an sdist whose bytes differ from the ones already on the GitHub release.
+# `-f index=testpypi` uploads a rebuild of the tag to TestPyPI only; the GitHub release is not touched.
 on:
   push:
     tags: ['v*']
@@ -11,6 +17,11 @@ on:
       tag:
         description: Existing tag to release, e.g. v0.2.1
         required: true
+      index:
+        description: Package index for the upload (testpypi does not touch the GitHub release)
+        type: choice
+        options: [pypi, testpypi]
+        default: pypi
 
 permissions:
   contents: read
@@ -30,6 +41,9 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       sha: ${{ steps.check.outputs.sha }}
       latest: ${{ steps.check.outputs.latest }}
+      index: ${{ steps.index.outputs.index }}
+      upload: ${{ steps.index.outputs.upload }}
+      dist_version: ${{ steps.index.outputs.dist_version }}
     steps:
       - name: tag name is a release version
         run: |
@@ -78,6 +92,37 @@ jobs:
           } >> notes.md
           mv notes.md tooling/
           cat tooling/notes.md
+      - name: which package index, and the file version
+        id: index
+        env:
+          INDEX: ${{ inputs.index || 'pypi' }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          case "$INDEX" in
+            pypi|testpypi) ;;
+            *) echo "::error::unknown index $INDEX"; exit 1 ;;
+          esac
+          name=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['name'])")
+          upload=false
+          if [ "$name" = tokenscope-ai ]; then
+            upload=true
+          else
+            # Tags before 0.8.1 build a distribution called `tokenscope`, which on PyPI is somebody else's project.
+            echo "::notice::$TAG builds '$name', not tokenscope-ai: no package index upload"
+          fi
+          # File names carry the PEP 440 form of the version: 0.8.1-rc.1 -> 0.8.1rc1, -alpha.N -> aN, -beta.N -> bN.
+          dist_version=$(printf '%s' "$VERSION" | sed -E 's/-alpha\.([0-9]+)$/a\1/; s/-beta\.([0-9]+)$/b\1/; s/-rc\.([0-9]+)$/rc\1/')
+          { echo "index=$INDEX"; echo "upload=$upload"; echo "dist_version=$dist_version"; } >> "$GITHUB_OUTPUT"
+          if [ "$name" = tokenscope-ai ]; then
+            {
+              echo
+              echo "Standalone CLI (no Hermes needed), from this tag:"
+              echo
+              echo '```bash'
+              echo "uv tool install git+https://github.com/${GITHUB_REPOSITORY}@$TAG"
+              echo '```'
+            } >> tooling/notes.md
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tooling
@@ -176,6 +221,7 @@ jobs:
 
   publish:
     needs: [verify, attest]
+    if: needs.verify.outputs.index == 'pypi'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
@@ -221,3 +267,96 @@ jobs:
               --notes-file artifacts/tooling/notes.md "${flags[@]}"
           fi
           gh release view "$TAG" --json url,isPrerelease,assets --jq '{url, isPrerelease, assets: [.assets[].name]}'
+
+  # Package index upload: its own job and environment. It runs after the GitHub release (so PyPI never has a version the
+  # release page lacks) and uploads that run's attested wheel and sdist, nothing else.
+  # Who can reach it: v* tags can only be created by a repository admin (tag ruleset "release tags"), `pypi` and
+  # `testpypi` only admit runs from main or a v* tag, and each index's Trusted Publisher names this workflow file and
+  # that environment.
+  pypi:
+    needs: [verify, attest, publish]
+    if: >-
+      !cancelled() && needs.verify.outputs.upload == 'true' && needs.attest.result == 'success' &&
+      (needs.publish.result == 'success' || (needs.verify.outputs.index == 'testpypi' && needs.publish.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: ${{ needs.verify.outputs.index }}
+      url: ${{ needs.verify.outputs.index == 'testpypi' && 'https://test.pypi.org' || 'https://pypi.org' }}/project/tokenscope-ai/${{ needs.verify.outputs.dist_version }}/
+    permissions:
+      contents: read # gh release download: the published release's SHA256SUMS
+      id-token: write # exchanged with PyPI for a short-lived upload token; also signs the PEP 740 attestations
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: exactly this version's wheel and sdist, byte-identical to the release (and to the index, if already there)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INDEX: ${{ needs.verify.outputs.index }}
+          DIST_VERSION: ${{ needs.verify.outputs.dist_version }}
+        run: |
+          if [ "$INDEX" = pypi ]; then
+            # The release's own checksums, not this run's: a fresh run of an already published tag rebuilds an sdist
+            # whose bytes differ, and that file must never reach PyPI.
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir release
+            sums=release/SHA256SUMS
+            host=pypi.org
+          else
+            # TestPyPI takes this run's rebuild; the GitHub release is not involved. A rebuilt sdist never matches one
+            # already on TestPyPI, so trying the same version twice fails here by design: bump the version instead.
+            sums=dist/SHA256SUMS
+            host=test.pypi.org
+          fi
+          mkdir upload
+          for file in "tokenscope_ai-$DIST_VERSION-py3-none-any.whl" "tokenscope_ai-$DIST_VERSION.tar.gz"; do
+            [ -f "dist/$file" ] || { echo "::error::dist/$file is missing"; exit 1; }
+            line=$(awk -v f="$file" '$2 == f && length($1) == 64' "$sums")
+            [ -n "$line" ] || { echo "::error::$file is not in $sums"; exit 1; }
+            (cd dist && printf '%s\n' "$line" | sha256sum --strict -c -)
+            cp "dist/$file" upload/
+          done
+          # Files already on the index (a re-run after a partial upload) must be these exact bytes; anything else fails.
+          code=$(curl -sS -o index.json -w '%{http_code}' "https://$host/pypi/tokenscope-ai/$DIST_VERSION/json")
+          case "$code" in
+            404) echo "tokenscope-ai $DIST_VERSION is not on $host yet" ;;
+            200) python3 - "$sums" <<'EOF'
+          import json, sys
+          sums = dict(reversed(line.split('  ', 1)) for line in open(sys.argv[1]).read().splitlines() if line)
+          for f in json.load(open('index.json'))['urls']:
+              if sums.get(f['filename']) != f['digests']['sha256']:
+                  sys.exit(f"::error::{f['filename']} on the index does not match the release checksums")
+              print(f"already on the index, identical: {f['filename']}")
+          EOF
+              ;;
+            *) echo "::error::$host answered $code for tokenscope-ai $DIST_VERSION"; exit 1 ;;
+          esac
+          ls -l upload
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: upload/
+          repository-url: ${{ needs.verify.outputs.index == 'testpypi' && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}
+          skip-existing: true # only for files checked identical above; re-checked below in case the index lagged
+          print-hash: true
+      - name: the index now holds exactly these bytes
+        env:
+          INDEX: ${{ needs.verify.outputs.index }}
+          DIST_VERSION: ${{ needs.verify.outputs.dist_version }}
+        run: |
+          host=pypi.org; [ "$INDEX" = testpypi ] && host=test.pypi.org
+          for attempt in 1 2 3 4 5 6; do
+            # The JSON API sits behind a CDN; the query string asks for a fresh copy.
+            curl -sS -o index.json "https://$host/pypi/tokenscope-ai/$DIST_VERSION/json?nocache=$GITHUB_RUN_ID-$attempt" \
+              && python3 - <<'EOF' && exit 0
+          import hashlib, json, pathlib, sys
+          files = {f['filename']: f['digests']['sha256'] for f in json.load(open('index.json')).get('urls', [])}
+          for path in sorted(pathlib.Path('upload').iterdir()):
+              if files.get(path.name) != hashlib.sha256(path.read_bytes()).hexdigest():
+                  print(f'{path.name}: not (yet) identical on the index'); sys.exit(1)
+              print(f'{path.name}: identical on the index')
+          EOF
+            sleep 20
+          done
+          echo "::error::the index does not hold these exact files for tokenscope-ai $DIST_VERSION"
+          exit 1

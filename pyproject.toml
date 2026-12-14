@@ -1,19 +1,24 @@
 # No [build-system] table, on purpose: Hermes treats a plugin whose pyproject has one (or extras/groups) as
 # installable Python and refuses a non-interactive `hermes plugins install --enable`. pip/pipx/uv fall back to
-# setuptools, which still reads [project] below (needs setuptools>=61 if you build with --no-build-isolation).
+# setuptools, which still reads [project] below (needs setuptools>=77 if you build with --no-build-isolation; pip's default isolated build fetches a current one).
 # tests/test_release_ready.py guards this.
+# The distribution is `tokenscope-ai` because `tokenscope` on PyPI is an unrelated project. Only the distribution
+# name differs: the import package, the `tokenscope` command, the Hermes plugin name and all storage paths do not.
 [project]
-name = "tokenscope"
-version = "0.8.0"
-description = "See where your Hermes Agent tokens go: a local, read-only usage ledger, CLI and dashboard tab"
+name = "tokenscope-ai"
+version = "0.8.1"
+description = "Local-first profiler for AI agent token usage, context waste and cache behaviour (Hermes Agent, Claude Code, OpenTelemetry)"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
-keywords = ["hermes-agent", "hermes-plugin", "token-usage", "context-window", "observability", "sqlite"]
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = [
+    "ai-agents", "llm-observability", "token-usage", "context-window", "prompt-caching", "claude-code",
+    "hermes-agent", "hermes-plugin", "opentelemetry",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -24,6 +29,8 @@ classifiers = [
 ]
 
 [project.urls]
+Homepage = "https://github.com/bdaly3412/tokenscope"
+Documentation = "https://github.com/bdaly3412/tokenscope/tree/main/docs"
 Repository = "https://github.com/bdaly3412/tokenscope"
 Issues = "https://github.com/bdaly3412/tokenscope/issues"
 Changelog = "https://github.com/bdaly3412/tokenscope/blob/main/CHANGELOG.md"

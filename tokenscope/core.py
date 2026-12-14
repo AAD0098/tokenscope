@@ -342,7 +342,9 @@ def maintain(db, path, max_bytes):
     with writer_transaction(db):
         ids = db.execute('''SELECT event_id FROM request_receipts WHERE retain_until < ?
                             ORDER BY retain_until LIMIT ?''', (now, PRUNE_BATCH)).fetchall()
-        legacy, = db.execute('SELECT legacy_retain_until FROM ledger_retention').fetchone()
+        # A ledger whose retention row is missing (written by an older `tokenscope demo`) has no legacy deadline.
+        row = db.execute('SELECT legacy_retain_until FROM ledger_retention').fetchone()
+        legacy = row[0] if row else None
         if not ids and legacy is not None and legacy < now:
             ids = db.execute('''SELECT r.event_id FROM requests r WHERE NOT EXISTS
                 (SELECT 1 FROM request_receipts a WHERE a.event_id = r.event_id) LIMIT ?''', (PRUNE_BATCH,)).fetchall()

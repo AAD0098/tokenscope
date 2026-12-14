@@ -4,6 +4,23 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-14
+
+Packaging and distribution release. No change to recording, reports, schemas or storage.
+
+### Changed
+- The Python distribution is now named `tokenscope-ai`, because `tokenscope` on PyPI is an unrelated project. The `tokenscope` command, `import tokenscope`, the Hermes plugin name and every storage path are unchanged. A pipx or uv tool install made before 0.8.1 is registered as `tokenscope`: uninstall it under that name before installing 0.8.1.
+- `tokenscope --version` and the `export` header read the version only from a distribution whose files contain this exact package, so an unrelated `tokenscope` distribution in the same environment can never be reported as TokenScope's version.
+- Package metadata: SPDX `license = "Apache-2.0"` with `license-files`, a description that covers the standalone CLI, and project URLs.
+- README and `docs/install.md`: one install table for Hermes, the standalone CLI and contributors, a one-minute demo, and which features need Hermes.
+
+### Added
+- Release workflow: a `pypi` job uploads the release's own attested wheel and sdist (checked against `SHA256SUMS`) with PyPI Trusted Publishing (OIDC, no stored token) from the `pypi` environment. It runs only after the GitHub release is published, only when the version is not yet on the index, and only for tags that build `tokenscope-ai`. `workflow_dispatch` with `index: testpypi` uploads a rebuild to TestPyPI through the `testpypi` environment and leaves the GitHub release untouched.
+- CI `package` job on Linux, macOS and Windows (Python 3.11 and 3.14): builds the sdist and wheel with the release toolchain and installs each into a fresh virtual environment with `scripts/check_dist.py` (metadata, no runtime dependencies, `tokenscope --version`, demo, reports, `doctor`, clean uninstall), plus a `pipx` install of the wheel.
+
+### Fixed
+- `tokenscope demo` now writes the `ledger_retention` row, as the observer does. Without it, Hermes' writer housekeeping raised `TypeError` on a demo ledger, which stopped recording if a demo home was used as a live Hermes home. Ledgers written by earlier demos are also read safely.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added

@@ -406,17 +406,44 @@ def _left_out(n):
     return f' ({n:,} calls with unknown usage left out)' if n else ''
 
 
+# The PyPI distribution is `tokenscope-ai` (`tokenscope` on PyPI is an unrelated project); Git installs made before
+# 0.8.1 carry the old distribution name. The import package and the CLI are `tokenscope` either way.
+DISTRIBUTIONS = ('tokenscope-ai', 'tokenscope')
+
+
+def installed_version():
+    """Version of the installed distribution that owns this package, or None.
+
+    A distribution counts only if its recorded files include `tokenscope/__init__.py` and that file sits exactly where
+    this module lives, so an unrelated package that happens to be called `tokenscope` in the same environment is never
+    reported. An editable install records no package files, so it falls back to plugin.yaml in `_version()`.
+    """
+    try:
+        from importlib import metadata
+    except ImportError:
+        return None
+    here = Path(__file__).resolve().parent
+    for name in DISTRIBUTIONS:
+        try:
+            dist = metadata.distribution(name)
+            if not any(str(f).replace('\\', '/') == 'tokenscope/__init__.py' for f in dist.files or ()):
+                continue
+            if Path(str(dist.locate_file('tokenscope/__init__.py'))).resolve().parent == here:
+                return dist.version
+        except (metadata.PackageNotFoundError, OSError, RuntimeError, TypeError, ValueError):
+            continue
+    return None
+
+
 def _version():
     """Installed package version, or the version: line of plugin.yaml beside the package.
 
-    A Hermes plugin folder is not an installed distribution, so importlib.metadata
-    raises PackageNotFoundError there and the manifest is the only source.
+    A Hermes plugin folder (and an editable checkout) is not an installed distribution owning this file, so the
+    manifest is the source there.
     """
-    try:
-        from importlib.metadata import PackageNotFoundError, version
-        return version('tokenscope')
-    except (ImportError, PackageNotFoundError):
-        pass
+    found = installed_version()
+    if found:
+        return found
     manifest = Path(__file__).resolve().parent.parent / 'plugin.yaml'
     try:
         for line in manifest.read_text(encoding='utf-8').splitlines():

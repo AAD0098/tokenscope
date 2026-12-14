@@ -4,13 +4,13 @@ TokenScope is one Python package with no runtime dependencies (standard library 
 
 | You use | Install | First report |
 | --- | --- | --- |
-| Claude Code | `pipx install git+https://github.com/bdaly3412/tokenscope` | `tokenscope ingest claude-code && tokenscope profile` |
+| Claude Code | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.8.1` | `tokenscope ingest claude-code && tokenscope profile` |
 | Hermes Agent | `hermes plugins install bdaly3412/tokenscope --enable`, then restart Hermes | `hermes tokenscope profile` |
-| Anything that emits OpenTelemetry GenAI spans or logs | `pipx install git+https://github.com/bdaly3412/tokenscope` | `tokenscope ingest otlp FILE` or `tokenscope otlp-receiver` |
-| Your own agent or script | `pipx install git+https://github.com/bdaly3412/tokenscope` | `tokenscope record events.ndjson` ([sdk.md](sdk.md)) |
-| Just looking | `pipx install git+https://github.com/bdaly3412/tokenscope` | `tokenscope demo --out ts-demo && tokenscope profile --home ts-demo` |
+| Anything that emits OpenTelemetry GenAI spans or logs | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.8.1` | `tokenscope ingest otlp FILE` or `tokenscope otlp-receiver` |
+| Your own agent or script | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.8.1` | `tokenscope record events.ndjson` ([sdk.md](sdk.md)) |
+| Just looking | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.8.1` | `tokenscope demo --out ts-demo && tokenscope profile --home ts-demo` |
 
-`uv tool install git+https://github.com/bdaly3412/tokenscope` and `pip install git+https://github.com/bdaly3412/tokenscope` (in a virtual environment) work the same way. TokenScope is not on PyPI yet. These commands install the latest `main`; to pin a version, add `@<tag-or-full-commit-SHA>` (for example `pipx install git+https://github.com/bdaly3412/tokenscope@<tag-or-full-SHA>`).
+`pipx install` and `pip install` (in a virtual environment) take the same argument. The Python distribution is named `tokenscope-ai` (`tokenscope` on PyPI is an unrelated project), so that is the name to upgrade or uninstall; the command and the import stay `tokenscope`. Drop `@v0.8.1` to install the latest `main`, or use a full commit SHA to pin exactly.
 
 ## Check it works
 
@@ -72,17 +72,17 @@ If your agent already exports OpenTelemetry (for example Claude Code with `CLAUD
 
 | Installed with | Update |
 | --- | --- |
-| pipx | `pipx upgrade tokenscope` (or `pipx install --force git+https://github.com/bdaly3412/tokenscope`) |
-| uv | `uv tool upgrade tokenscope` |
+| uv | `uv tool install --force git+https://github.com/bdaly3412/tokenscope@<new tag>` |
+| pipx | `pipx install --force git+https://github.com/bdaly3412/tokenscope@<new tag>` |
 | Hermes plugin | `hermes plugins update tokenscope`, then `hermes gateway restart` |
 
-Ledgers live outside the code, so updates keep every row.
+Ledgers live outside the code, so updates keep every row. A pipx or uv install made before 0.8.1 is registered as `tokenscope`; remove it with `pipx uninstall tokenscope` / `uv tool uninstall tokenscope` before installing 0.8.1 or later.
 
 ## Uninstall
 
 | Installed with | Remove the code | Remove the data |
 | --- | --- | --- |
-| pipx / uv | `pipx uninstall tokenscope` / `uv tool uninstall tokenscope` | delete `<home>/tokenscope/` |
+| pipx / uv | `pipx uninstall tokenscope-ai` / `uv tool uninstall tokenscope-ai` | delete `<home>/tokenscope/` |
 | Hermes plugin | `hermes plugins remove tokenscope` | delete `tokenscope/` in the Hermes home and in each `profiles/<name>/` |
 
 `<home>` is the Hermes home above. Without Hermes the same folder is still used, created on first write: `%LOCALAPPDATA%\hermes` on Windows if that folder exists, otherwise `~/.hermes` (Linux, macOS, WSL). Set `TOKENSCOPE_HOME` or pass `--home` to put it elsewhere. Deleting the folder is a normal file delete, not secure erasure.

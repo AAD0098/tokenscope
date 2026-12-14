@@ -1,10 +1,13 @@
 # TokenScope
 
-**See where your Hermes Agent tokens go.** TokenScope is a [Hermes Agent](https://hermes-agent.nousresearch.com/docs) plugin. It quietly records what Hermes reports about every model call, on your own machine, and turns that record into plain answers:
+**A local-first, open-source profiler for AI agent token usage, context waste and cache behaviour.** A token counter tells you how many tokens you used. TokenScope tells you where they went and why:
 
-- Which model, profile and project used the most?
-- Which tools flood the context with output that gets re-read on every turn?
+- Which tools flood the context with output that gets re-read on every later turn?
+- Which files are read again and again, and which sessions keep rebuilding their prompt cache after sitting idle?
 - How full is the current chat, and is it time to hand off to a fresh one?
+- What does a verified, finished task cost in tokens, as opposed to a call?
+
+**Supported agents:** [Hermes Agent](https://hermes-agent.nousresearch.com/docs) natively, as a plugin with live recording, a context alert and dashboard and desktop tabs. [Claude Code](docs/claude-code.md) and any agent that emits [OpenTelemetry GenAI spans](docs/otel.md) through the standalone CLI, which reads their local transcripts or OTLP files.
 
 It is **observe-only**. It never changes a response, a route or a setting, it makes no model calls, and nothing leaves your computer. The one thing it adds is an optional short note to your message when a chat gets very large (see [the context alert](#the-context-alert)).
 
@@ -43,19 +46,39 @@ flowchart LR
 
 ## Install
 
-**You need:** Hermes Agent **v1.0 or newer** and Git. Nothing else: the plugin uses only the Python standard library and runs inside Hermes' own Python.
+Pick the line that matches you. Everything runs on your machine with the Python standard library only: no account, no API key, no telemetry.
+
+| You use | Install | What you get |
+| --- | --- | --- |
+| **Hermes Agent** | `hermes plugins install bdaly3412/tokenscope --enable` | Live recording of every model call, the context alert, the dashboard and desktop tabs, `hermes tokenscope …` |
+| **Claude Code**, or nothing yet | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.8.1` (or the same with `pipx install`) | The `tokenscope` CLI: reports from Claude Code transcripts, OTLP files and the synthetic demo |
+| **A clone, to contribute** | see [Development](#development) | Both of the above, from source |
+
+The Python distribution is named **`tokenscope-ai`**, because `tokenscope` on PyPI is an unrelated project. The command, the import (`import tokenscope`) and the Hermes plugin are all `tokenscope`.
+
+**Try it in a minute, without any agent installed:**
 
 ```bash
-hermes plugins install bdaly3412/tokenscope --enable
-hermes gateway restart        # or just close and reopen Hermes
+tokenscope demo --out demo          # writes a clearly synthetic Hermes home (no personal data)
+tokenscope profile --home demo      # where the context went, repeated reads, idle cache rebuilds
 ```
 
-That's it. Make one chat request, then check it is recording:
+**Hermes Agent** (v1.0 or newer, plus Git). Restart the gateway after installing (`hermes gateway restart`, or close and reopen Hermes), make one chat request, then check it is recording:
 
 ```bash
 hermes tokenscope status      # ledger found, rows written, nothing dropped
 hermes tokenscope today       # your first report
 ```
+
+**Standalone CLI** (Python 3.11 or newer). Check the install, then read your Claude Code usage:
+
+```bash
+tokenscope --version
+tokenscope ingest claude-code       # reads ~/.claude/projects read-only, records usage rows only
+tokenscope today
+```
+
+Hermes-only: live recording, the context alert, cache-bust analysis and the dashboard and desktop tabs. Everything that reads a ledger or a transcript (`today`, `profile`, `tools`, `waste`, `report`, `export`, …) works in both.
 
 <details>
 <summary><b>Other ways to install</b></summary>
@@ -65,7 +88,7 @@ hermes tokenscope today       # your first report
 | Try it on one profile first | `hermes -p <profile> plugins install bdaly3412/tokenscope --enable` |
 | Pin an exact version | `hermes plugins install bdaly3412/tokenscope --ref <full 40-character commit SHA> --enable` |
 | Install from your own clone | `git clone https://github.com/bdaly3412/tokenscope "<hermes home>/plugins/tokenscope"`, then `hermes plugins adopt tokenscope` and `hermes plugins enable tokenscope` |
-| CLI only, outside Hermes | `pipx install git+https://github.com/bdaly3412/tokenscope`, then `tokenscope today` |
+| CLI only, latest `main` | `uv tool install git+https://github.com/bdaly3412/tokenscope` (or `pipx install git+…`) |
 
 To find the SHA of the current release: `git ls-remote https://github.com/bdaly3412/tokenscope main`.
 

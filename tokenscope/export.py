@@ -11,7 +11,6 @@ import json
 import os
 import sqlite3
 import tempfile
-from importlib import metadata
 
 from . import sources
 from .core import reader
@@ -109,10 +108,9 @@ def span(row, include_ids=False):
 
 
 def _version():
-    try:
-        return metadata.version('tokenscope')
-    except metadata.PackageNotFoundError:
-        return None
+    from .cli import installed_version  # the distribution that owns this package, never an unrelated `tokenscope`
+
+    return installed_version()
 
 
 def otlp(rows, include_ids=False):

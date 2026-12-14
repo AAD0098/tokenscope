@@ -56,10 +56,52 @@ jobs:
       - run: python -m pytest -q -p no:cacheprovider -rs
         timeout-minutes: 12
 
+  # The built wheel and sdist, installed the way users install them, outside the checkout (scripts/check_dist.py).
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.11', '3.14']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: build the sdist and wheel with the release toolchain
+        shell: bash
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r .github/requirements/release-build.txt
+          python -m build --no-isolation --outdir dist .
+          ls -l dist
+      - name: wheel and sdist in fresh virtual environments
+        shell: bash
+        run: |
+          python scripts/check_dist.py dist/*.whl
+          python scripts/check_dist.py dist/*.tar.gz
+      - name: pipx install of the wheel
+        shell: bash
+        env:
+          PIPX_HOME: ${{ runner.temp }}/pipx
+          PIPX_BIN_DIR: ${{ runner.temp }}/pipx-bin
+        run: |
+          wheel=$(ls "$PWD"/dist/*.whl)
+          cd "$RUNNER_TEMP"
+          # No --pip-args=--no-index: pipx applies it to its own pip upgrade too. check_dist.py covers "nothing else installed".
+          pipx install --python "$(command -v python)" "$wheel"
+          "$PIPX_BIN_DIR/tokenscope" --version
+          "$PIPX_BIN_DIR/tokenscope" demo --out pipx-demo
+          "$PIPX_BIN_DIR/tokenscope" today --home pipx-demo
+          pipx uninstall tokenscope-ai
+
   # The one check the main-branch ruleset requires, so the matrix can change without editing the ruleset.
   ci-ok:
     if: always()
-    needs: [lint, pytest]
+    needs: [lint, pytest, package]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

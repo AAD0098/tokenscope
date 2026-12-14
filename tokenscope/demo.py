@@ -127,6 +127,7 @@ def _write_profile(d, ledger, sessions, messages):
     with closing(sqlite3.connect(d / 'tokenscope' / 'ledger.sqlite3')) as db:
         for statement in core.SCHEMA.strip().split(';')[:-1]:
             db.execute(statement)
+        db.execute('INSERT INTO ledger_retention VALUES (NULL)')  # as connect_writer() does; demo rows never expire
         db.executemany(INSERT, ledger)
         db.commit()
     with closing(sqlite3.connect(d / 'state.db')) as db:

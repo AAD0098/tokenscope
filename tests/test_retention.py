@@ -168,3 +168,27 @@ def test_shorter_runtime_window_does_not_expire_existing_replay_keys(tmp_path, m
     assert Observer(path).close()
     assert core.summary(path)['requests'] == 1
     assert not core.record(path, HOOK, old)
+
+
+def test_maintain_survives_a_ledger_without_a_retention_row(tmp_path):
+    """Ledgers written by `tokenscope demo` before 0.8.1 have the table but no row; housekeeping must not crash
+    (it runs on the observer's writer thread, so an exception there stops all recording)."""
+    path = tmp_path / 'ledger.sqlite3'
+    with closing(sqlite3.connect(path)) as db:
+        for statement in core.SCHEMA.strip().split(';')[:-1]:
+            db.execute(statement)
+        db.commit()
+    db = core.connect_writer(path, max_bytes=64 * 1024 * 1024, retention_seconds=60)
+    try:
+        assert db.execute('SELECT COUNT(*) FROM ledger_retention').fetchone()[0] == 0  # the case under test
+        core.maintain(db, path, 64 * 1024 * 1024)
+    finally:
+        db.close()
+
+
+def test_demo_ledgers_carry_the_retention_row(tmp_path):
+    from tokenscope.cli import main
+    assert main(['demo', '--out', str(tmp_path / 'demo'), '--anchor', 'fixed']) == 0
+    for ledger in (tmp_path / 'demo').rglob('ledger.sqlite3'):
+        with closing(sqlite3.connect(ledger)) as db:
+            assert db.execute('SELECT COUNT(*) FROM ledger_retention').fetchone()[0] == 1

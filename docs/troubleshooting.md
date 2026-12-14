@@ -46,7 +46,8 @@ With Hermes, prefix each command with `hermes` (`hermes tokenscope status`). Wit
 | Symptom | Fix |
 | --- | --- |
 | Bars or sparklines print as `?` | Your console encoding cannot show block characters. Reports fall back to ASCII when they detect this; if not, set `PYTHONIOENCODING=utf-8`. |
-| `tokenscope` is not found after `pipx install` | Run `pipx ensurepath` and open a new terminal. |
+| `tokenscope` is not found after `pipx install` or `uv tool install` | Run `pipx ensurepath` or `uv tool update-shell` and open a new terminal. |
+| `pip install tokenscope` installed something else | `tokenscope` on PyPI is an unrelated project. Run `pip uninstall tokenscope` and install TokenScope as shown in [install.md](install.md). |
 | The Hermes home is not where you expect | It is `%LOCALAPPDATA%\hermes` unless `HERMES_HOME` is set. |
 
 ## Still stuck

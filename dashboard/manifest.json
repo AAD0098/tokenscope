@@ -3,7 +3,7 @@
   "label": "TokenScope",
   "description": "Token usage from this profile's TokenScope ledger.",
   "icon": "BarChart3",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "tab": { "path": "/tokenscope", "position": "after:kanban" },
   "entry": "dist/index.js",
   "css": "dist/style.css",
