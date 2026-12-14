@@ -1,0 +1,100 @@
+{
+  "schema": "tokenscope.recommendations.v1",
+  "label": "proxy, not billing",
+  "generated_at": "2026-12-14T23:53:13Z",
+  "window_days": 30.0,
+  "source": "hermes",
+  "profiles": [],
+  "observed": {
+    "calls": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_share_of_input": null,
+    "weighted_units": 0
+  },
+  "coverage": {
+    "requested_days": 30.0,
+    "window_start": "2026-11-14T23:53:13Z",
+    "window_end": "2026-12-14T23:53:13Z",
+    "ledger_start": "2026-05-24T11:46:06Z",
+    "covered_days": 30.0,
+    "retention_limited": false,
+    "retention_note": "the observer prunes rows older than its retention (default 7 days, TOKENSCOPE_RETENTION_SECONDS); days before the earliest row are not observed, never zero",
+    "calls": 0,
+    "main_calls": 0,
+    "unknown_usage_calls": 0,
+    "cache_unreported_calls": 0,
+    "failed_calls_recorded": 0,
+    "tool_results": 0,
+    "tool_results_source": "hermes",
+    "gaps_over_12h": 0,
+    "longest_gap_hours": null,
+    "gap_note": "a gap means no call was recorded: idle use and an inactive observer look the same",
+    "outcomes": {
+      "tasks": 0,
+      "joined": 0,
+      "note": null
+    },
+    "compression_experiments": 0,
+    "not_assessed": [
+      "semantic cache (R11): run `tokenscope cache-sim`; offline simulation, kept out of the fast report",
+      "request latency: run `tokenscope latency`; not used for recommendations yet"
+    ]
+  },
+  "capabilities": {},
+  "findings": [
+    {
+      "id": "R10-d45461",
+      "rule": "R10",
+      "category": "quality_adjusted",
+      "title": "Quality-adjusted efficiency cannot be established yet",
+      "status": "collect_evidence",
+      "evidence_level": "insufficient_evidence",
+      "scope": {
+        "source": "hermes"
+      },
+      "observation": {
+        "outcome_tasks": 0,
+        "joined_tasks": 0,
+        "min_tasks": 30,
+        "window_days": 30.0
+      },
+      "impact": {
+        "metric": "joined_tasks",
+        "value": 0,
+        "qualifier": "observed",
+        "share_of_window_input": null,
+        "basis": "tasks with a recorded pass/fail joined to their calls",
+        "additive": false
+      },
+      "recommendation": {
+        "action": "Record outcomes for real tasks (tests, checks) so cost per verified success can be compared.",
+        "reason": "Without outcomes, fewer tokens cannot be told apart from worse work",
+        "tradeoffs": []
+      },
+      "verification": {
+        "method": "evidence_collection",
+        "commands": [
+          "tokenscope outcome run --id <task> -- <test command>",
+          "tokenscope outcomes"
+        ],
+        "automatic": false
+      },
+      "limitations": [
+        "Outcomes must be recorded by a check, never inferred from model output"
+      ],
+      "inspect": [
+        "tokenscope outcomes"
+      ],
+      "overlaps_with": [],
+      "priority": 1
+    }
+  ],
+  "conclusion": "no_data",
+  "rule_errors": [],
+  "notes": [
+    "impacts are not additive: findings can describe the same calls (see overlaps_with)",
+    "weighted units are a proxy, not billing; subscription limits are not visible",
+    "nothing is changed or run automatically"
+  ]
+}
