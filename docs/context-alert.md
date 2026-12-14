@@ -14,9 +14,12 @@ Hermes appends that note to the current user message (not the system prompt, so 
 Levels re-arm when the prompt falls below 80% of `soon` (compression happened); dropping below `soon` alone only
 re-arms `now` (level back to 1).
 
-Lost-update tolerance: state is written atomically (unique tmp file, then replace; a failed write removes the tmp),
-but there is no lock. Two chats finishing a call at the same instant can overwrite each other's entry; the worst case
-is one repeated or one missed warning for that chat. Accepted on purpose.
+Lost-update protection: the read-modify-write of the state is serialised across processes by an advisory lock on
+`alert-state.json.lock` (OS-released if the holder crashes, so it cannot go stale), and the write itself is atomic
+(unique tmp file, then replace; a failed write removes the tmp). The hook waits at most 0.25 s for the lock; on a
+timeout or any lock error it writes anyway, as before, so a chat is never blocked or errored. Only in that fallback can
+two chats finishing a call at the same instant still overwrite each other's entry; the worst case is one repeated or one
+missed warning for that chat.
 
 Files (own data dir `<profile>/tokenscope/`, never config.yaml):
 - `alert-settings.json`, optional: `{"enabled": true, "auto_file": false, "cap": 160000, "soon": 120000, "now": 150000, "idle_s": 3600, "idle_min": 60000}`

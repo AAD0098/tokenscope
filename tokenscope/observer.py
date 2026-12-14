@@ -17,8 +17,8 @@ from contextlib import suppress
 from pathlib import Path
 
 # Nothing from the optional cache-bust module: an error there must not stop request rows being recorded.
-from .core import (HEALTH_RESERVE, Fingerprint, FingerprintPurge, LedgerFull, add_health, admit, connect_writer,
-                   insert, insert_fingerprint, maintain, max_ledger_bytes, project, purge_fingerprints,
+from .core import (HEALTH_RESERVE, Fingerprint, FingerprintPurge, LedgerFull, LedgerTooNew, add_health, admit,
+                   connect_writer, insert, insert_fingerprint, maintain, max_ledger_bytes, project, purge_fingerprints,
                    retention_window, runtime_setting, sweep_timing, writer_transaction)
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,7 @@ class Observer:
         self._counts = Counter({'worker_starts': 1})
         self._db = None
         self._warned = False
+        self._too_new = False
         self._thread = None
         self._wrote = False
         self._flush_deadline = None  # set by close(); None means FINAL_FLUSH_S from the end of the drain
@@ -207,9 +208,14 @@ class Observer:
         # (dropped, write_errors, ...) only ever describe request rows.
         tag = 'fingerprint_' if type(row) in (Fingerprint, FingerprintPurge) else ''
         purge = type(row) is FingerprintPurge
+        if self._too_new:
+            return True  # connect_writer refused (and warned once); nothing can be recorded or counted
         for attempt in range(attempts):
             try:
                 self._write(row)
+                return True
+            except LedgerTooNew:
+                self._too_new = True  # the ledger changes only when tokenscope is upgraded, which restarts Hermes
                 return True
             except (OSError, sqlite3.Error) as error:
                 busy = _busy(error)

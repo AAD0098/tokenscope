@@ -161,3 +161,48 @@ def test_handoff_non_git_and_missing_dir(tmp_path):
     assert main(['handoff', '--cwd', str(tmp_path)]) == 0
     assert 'not a readable repository' in next((tmp_path / '.hermes-handoff').glob('auto-*.md')).read_text()
     assert main(['handoff', '--cwd', str(tmp_path / 'nope')]) == 1
+
+
+def test_concurrent_updates_for_different_chats_both_survive(env, monkeypatch):
+    """Chat A reads the state, then chat B updates and finishes while A is still holding its stale copy."""
+    import threading
+    sid_b = 'other-session-id-456'
+    env['add'](125_000, T0)
+    env['add'](125_000, T0, sid=sid_b)
+    monkeypatch.setattr(alert, 'LOCK_WAIT', 10.0)  # B must outwait A's pause below, however slow the runner
+    b_done, a_loaded, real_load = threading.Event(), threading.Event(), alert._load
+
+    def slow_first_load(path):
+        data = real_load(path)
+        if not a_loaded.is_set():  # only chat A (the first reader) pauses between read and write
+            a_loaded.set()
+            b_done.wait(0.5)  # with the lock, B is blocked until A saves, so this always times out by design
+        return data
+    monkeypatch.setattr(alert, '_load', slow_first_load)
+
+    def chat_b():
+        a_loaded.wait(5)
+        call(env, session_id=sid_b)
+        b_done.set()
+    t = threading.Thread(target=chat_b)
+    t.start()
+    call(env)
+    t.join(10)
+    assert not t.is_alive()
+    assert set(json.loads((env['data'] / alert.STATE).read_text())) == {sid8(SID), sid8(sid_b)}
+
+
+def test_held_lock_falls_back_to_best_effort_write_within_lock_wait(env, monkeypatch):
+    import os
+    from tokenscope.outcomes import _try_lock
+    monkeypatch.setattr(alert, 'LOCK_WAIT', 0.05)
+    env['add'](125_000, T0)
+    fd = os.open(str(env['data'] / alert.STATE) + '.lock', os.O_RDWR | os.O_CREAT | getattr(os, 'O_BINARY', 0))
+    try:
+        _try_lock(fd)  # another holder (here another handle) keeps the lock
+        start = time.monotonic()
+        assert 'getting expensive' in call(env)['context']
+        assert time.monotonic() - start < 2
+    finally:
+        os.close(fd)
+    assert json.loads((env['data'] / alert.STATE).read_text())[sid8(SID)]['level'] == 1

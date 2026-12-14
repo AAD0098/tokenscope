@@ -95,6 +95,7 @@ def test_older_ledger_gains_the_table_and_reads_as_not_recorded(tmp_path):
     call(db, T0)
     with closing(sqlite3.connect(db)) as c:
         c.execute('DROP TABLE request_timing')
+        c.execute('PRAGMA user_version = 0')  # a ledger from before the table is also from before versioning
         c.commit()
     loaded = sources.load_latency_rows(_home(tmp_path, db))
     assert [r['timed'] for r in loaded] == [0]

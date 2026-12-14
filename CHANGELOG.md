@@ -4,6 +4,12 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+### Added
+- Ledger schema versioning: the ledger now carries `PRAGMA user_version` (`core.LEDGER_SCHEMA_VERSION`, currently 3), and the old additive checks are numbered upgrade steps applied with the stamp in one write transaction. Existing ledgers are recognised by their tables, upgraded only where missing, and stamped. A ledger written by a newer tokenscope is never written: recording is skipped with one warning per process, reports still read it, and `doctor` now shows `schema_version` / `schema_supported` and exits nonzero for it. The versioning policy (ledger version and `tokenscope.X.vN` output tags) is in [docs/core.md](docs/core.md#versioning-policy).
+
+### Fixed
+- Context alert: two chats finishing a call at the same moment could overwrite each other's `alert-state.json` entry, causing a repeated or missed warning. The state update is now serialised by a lock file (`alert-state.json.lock`) with a 0.25 s bounded wait; on timeout or a lock error it falls back to the previous best-effort write, so the hook never blocks or raises. See `docs/context-alert.md`.
+
 ## [0.8.1] - 2026-12-14
 
 Packaging and distribution release. No change to recording, reports, schemas or storage.

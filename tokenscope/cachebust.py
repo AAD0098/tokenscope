@@ -17,7 +17,10 @@ from collections import OrderedDict
 from contextlib import closing, suppress
 from pathlib import Path
 
-from .core import Fingerprint, _has_table, connect_writer, identifier, reader, writer_transaction
+from .core import (Fingerprint, LedgerTooNew, _has_table, connect_writer, identifier, reader,
+                   writer_transaction)
+
+TOO_NEW = 'ledger written by a newer tokenscope'
 
 KEY_FILE, SETTINGS, STATUS = 'cachebust.key', 'cachebust-settings.json', 'cachebust-status.json'
 KEY_BYTES = 32
@@ -183,6 +186,8 @@ def delete_fingerprints(db_path, wait_s=2.0):
         except (OSError, sqlite3.Error) as error:
             busy = (getattr(error, 'sqlite_errorcode', 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
             if not busy:
+                if isinstance(error, LedgerTooNew):  # nothing prunes a too-new ledger: only upgrading tokenscope helps
+                    return None, TOO_NEW
                 return None, f'ledger unavailable ({type(error).__name__})'
             if time.monotonic() >= deadline:
                 return None, 'ledger busy'
@@ -199,7 +204,9 @@ def forget(data_dir, db_path, wait_s=2.0):
     rows, reason = delete_fingerprints(db_path, wait_s)
     out = {'key_deleted': removed, 'fingerprint_rows_deleted': rows}
     if reason:
-        out['fingerprint_rows_note'] = f'{reason}: stored digests were not deleted now; they expire with retention'
+        out['fingerprint_rows_note'] = (
+            f'{reason}: stored digests were not deleted; upgrade tokenscope, then run `cachebust off` again'
+            if reason == TOO_NEW else f'{reason}: stored digests were not deleted now; they expire with retention')
     return out
 
 

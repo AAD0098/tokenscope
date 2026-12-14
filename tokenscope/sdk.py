@@ -13,8 +13,8 @@ import uuid
 from contextlib import closing, contextmanager, suppress
 
 from . import sources
-from .core import (HEALTH_RESERVE, TOKEN_FIELDS, Request, _integer, _timestamp, admit, connect_writer, identifier,
-                   insert, maintain, max_ledger_bytes, retention_window, writer_transaction)
+from .core import (HEALTH_RESERVE, TOKEN_FIELDS, LedgerTooNew, Request, _integer, _timestamp, admit, connect_writer,
+                   identifier, insert, maintain, max_ledger_bytes, retention_window, writer_transaction)
 
 SCHEMA = 'tokenscope.usage.v1'
 IDENTIFIERS = ('event_id', 'request_id', 'provider', 'model', 'api_mode', 'session_id', 'turn_id', 'error_type',
@@ -164,5 +164,7 @@ def track(agent, *, home=None, **fields):
                              if own_start and type(event['started_at']) is float else time.time())
         try:
             record(event, home)
+        except LedgerTooNew:
+            pass  # connect_writer already warned once for the process; a warning per call would flood the log
         except Exception as error:  # noqa: BLE001 - never mask the caller's exception or break its call
             logging.getLogger('tokenscope').warning('usage not recorded: %s', type(error).__name__)

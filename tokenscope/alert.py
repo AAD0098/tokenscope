@@ -6,9 +6,10 @@ import random
 import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
+from .outcomes import _try_lock, _unlock
 from .sources import sid8
 from .summary import CAP, NOW, SOON
 
@@ -16,6 +17,7 @@ DEFAULTS = dict(enabled=True, auto_file=False, cap=CAP, soon=SOON, now=NOW, idle
 SETTINGS, STATE = 'alert-settings.json', 'alert-state.json'
 SKIP_PLATFORMS = {'cron', 'batch'}
 MAX_STATE = 200
+LOCK_WAIT = 0.25  # seconds; the hook is on the request path, so give up quickly and write best-effort
 
 
 def settings(data_dir):
@@ -43,7 +45,7 @@ def _tmp_name(path):
 
 
 def _save(path, state):
-    """Atomic write via unique tmp; a failed write/replace removes the tmp. Concurrent chats may lose an update."""
+    """Atomic write via unique tmp; a failed write/replace removes the tmp. Callers serialise with _state_lock."""
     tmp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,6 +58,38 @@ def _save(path, state):
                 tmp.unlink()
             except OSError:
                 pass
+
+
+@contextmanager
+def _state_lock(path):
+    """Advisory cross-process lock around the state read-modify-write. Never raises; after LOCK_WAIT s or on any
+    lock error it yields unlocked (best-effort, a concurrent update may be lost). The OS drops it if the holder dies."""
+    fd = locked = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(path) + '.lock', os.O_RDWR | os.O_CREAT | getattr(os, 'O_BINARY', 0), 0o600)
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                _try_lock(fd)
+                locked = True
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.01)
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        if fd is not None:
+            if locked:
+                try:
+                    _unlock(fd)
+                except OSError:
+                    pass
+            os.close(fd)
 
 
 def last_main(db_path, session_id):
@@ -136,14 +170,15 @@ def make_hook(home, data_dir, db_path, clock=time.time):
                 return None
             tokens, ts = row
             path = Path(data_dir) / STATE
-            state = _load(path)
             key = sid8(payload['session_id'])
-            kind, new = decide(cfg, state.get(key, {}), tokens, max(0, clock() - ts))
-            state.pop(key, None)
-            state[key] = new  # re-insert: newest last, so trimming drops the oldest chats
-            if len(state) > MAX_STATE:
-                state = dict(list(state.items())[-MAX_STATE:])
-            _save(path, state)
+            with _state_lock(path):
+                state = _load(path)
+                kind, new = decide(cfg, state.get(key, {}), tokens, max(0, clock() - ts))
+                state.pop(key, None)
+                state[key] = new  # re-insert: newest last, so trimming drops the oldest chats
+                if len(state) > MAX_STATE:
+                    state = dict(list(state.items())[-MAX_STATE:])
+                _save(path, state)
             if kind is None:
                 return None
             cwd, auto = _cwd(), None

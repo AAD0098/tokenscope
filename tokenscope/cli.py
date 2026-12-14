@@ -9,7 +9,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from .core import inspect_task, reader, summary
+from .core import LEDGER_SCHEMA_VERSION, inspect_task, reader, summary
 from .diagnose import DEFAULT_WEIGHTS
 
 
@@ -38,6 +38,8 @@ def _health(db_path, doctor=False):
         result['last_completion_at'] = db.execute('SELECT max(ended_at) FROM requests').fetchone()[0]
         if doctor:
             result['journal_mode'] = db.execute('PRAGMA journal_mode').fetchone()[0]
+            result['schema_version'] = db.execute('PRAGMA user_version').fetchone()[0]
+            result['schema_supported'] = LEDGER_SCHEMA_VERSION  # above it: a newer tokenscope wrote this ledger
             result['integrity'] = ('ok' if [row[0] for row in db.execute('PRAGMA quick_check')] == ['ok']
                                    else 'failed')
     return result
@@ -928,7 +930,8 @@ def main(argv=None):
         else:
             health = _health(db, doctor=args.command == 'doctor')
             print(json.dumps(health, indent=2))
-            return int(args.command == 'doctor' and (health['integrity'] != 'ok' or health.get('journal_mode') != 'wal'))
+            return int(args.command == 'doctor' and (health['integrity'] != 'ok' or health.get('journal_mode') != 'wal'
+                                                     or health.get('schema_version', 0) > LEDGER_SCHEMA_VERSION))
     except (OSError, sqlite3.Error) as error:
         print(json.dumps({'error': 'ledger_unavailable', 'type': type(error).__name__}))
         return 1

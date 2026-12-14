@@ -219,3 +219,143 @@ def test_ledger_over_budget_still_opens_after_upgrade_and_recovers(tmp_path, mon
         left = db.execute('SELECT count(*) FROM requests').fetchone()[0]
         counts = dict(db.execute('SELECT name, count FROM observer_health'))
     assert left < OLD_ROWS and counts['pruned'] == OLD_ROWS - left
+
+
+# The schema as 0.6 through 0.8 wrote it, before versioning: every table, the later fingerprint columns and indexes.
+# Frozen like the others; a ledger from these releases carries user_version 0 and must be recognised by its tables.
+SCHEMA_FINGERPRINTS_TIMING = SCHEMA_CACHE_FINGERPRINTS.replace(
+    'retain_until REAL NOT NULL, PRIMARY KEY', '''retain_until REAL NOT NULL, prev_api_request_id TEXT,
+    cache_ttl_s INTEGER, cache_ttl_min_s INTEGER, PRIMARY KEY''') + '''CREATE INDEX IF NOT EXISTS cache_fingerprints_expiry
+    ON cache_fingerprints(retain_until);
+CREATE TABLE IF NOT EXISTS request_timing (event_id TEXT PRIMARY KEY, first_chunk_at REAL, finish_reason TEXT) WITHOUT ROWID;
+'''
+FROZEN = [SCHEMA_BASELINE, SCHEMA_RETENTION, SCHEMA_CACHE_FINGERPRINTS, SCHEMA_FINGERPRINTS_TIMING]
+FROZEN_IDS = ['baseline', 'retention', 'draft-fingerprints', 'fingerprints-timing']
+# The steps an unversioned ledger of each schema is missing (core.UPGRADE_STEPS numbers).
+STEPS_NEEDED = [[2, 3], [3], [3], []]
+
+
+def _version(path):
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute('PRAGMA user_version').fetchone()[0]
+
+
+def _count_steps(monkeypatch):
+    ran = []
+    monkeypatch.setattr(core, 'UPGRADE_STEPS', tuple(
+        (n, lambda db, seconds, n=n, step=step: (ran.append(n), step(db, seconds))[1])
+        for n, step in core.UPGRADE_STEPS))
+    return ran
+
+
+@pytest.mark.parametrize(('schema', 'needed'), list(zip(FROZEN, STEPS_NEEDED)), ids=FROZEN_IDS)
+def test_every_frozen_schema_upgrades_to_current_and_is_stamped(tmp_path, monkeypatch, schema, needed):
+    path = tmp_path / 'ledger.sqlite3'
+    _old_ledger(path, schema, time.time())
+    before = _snapshot(path)
+    assert _version(path) == 0
+    ran = _count_steps(monkeypatch)
+    core.connect_writer(path).close()
+    assert ran == needed  # only what the tables lacked: nothing is re-run on a ledger that already has it
+    assert _version(path) == core.LEDGER_SCHEMA_VERSION
+    assert _snapshot(path) == before  # rows, counters and bindings bit for bit
+    with core.reader(path) as db:
+        assert tuple(r[1] for r in db.execute('PRAGMA table_info(cache_fingerprints)')) == core.FINGERPRINT_COLUMNS
+        assert core._has_table(db, 'request_timing') and core._has_table(db, 'cache_fingerprints_expiry')
+        assert db.execute('SELECT count(*) FROM ledger_retention').fetchone()[0] == 1
+
+
+def test_fresh_ledger_is_created_at_the_current_version_and_reopen_is_a_noop(tmp_path, monkeypatch):
+    path = tmp_path / 'ledger.sqlite3'
+    ran = _count_steps(monkeypatch)
+    core.connect_writer(path).close()
+    assert _version(path) == core.LEDGER_SCHEMA_VERSION == max(n for n, _ in core.UPGRADE_STEPS)
+    assert ran == [1, 2, 3]
+    ran.clear()
+    before = path.read_bytes()
+    core.connect_writer(path).close()
+    assert ran == [] and _version(path) == core.LEDGER_SCHEMA_VERSION
+    assert path.read_bytes() == before
+
+
+def test_a_second_opener_arriving_mid_upgrade_applies_no_step_twice(tmp_path, monkeypatch):
+    """The other process opens and finishes between this one's version check and its write lock."""
+    path = tmp_path / 'ledger.sqlite3'
+    _old_ledger(path, SCHEMA_BASELINE, time.time())
+    ran = _count_steps(monkeypatch)
+    real, raced = core.writer_transaction, []
+
+    def racing(db):
+        if not raced:
+            raced.append(True)
+            core.connect_writer(path).close()  # the rival gets the lock first
+        return real(db)
+    monkeypatch.setattr(core, 'writer_transaction', racing)
+    core.connect_writer(path).close()
+    assert raced and ran == [2, 3]  # each once, by the rival
+    assert _version(path) == core.LEDGER_SCHEMA_VERSION
+    with core.reader(path) as db:
+        assert db.execute('SELECT count(*) FROM ledger_retention').fetchone()[0] == 1
+
+
+def test_a_ledger_from_a_newer_tokenscope_is_read_but_never_written(tmp_path, monkeypatch, caplog, capsys):
+    from tokenscope import sdk
+    home = tmp_path / 'home'
+    path = sdk.ledger_path(home, 'bot')
+    event = {'agent': 'bot', 'event_id': 'e1', 'outcome': 'success', 'started_at': 5.0, 'ended_at': 6.0}
+    assert sdk.record(event, home)
+    newer = core.LEDGER_SCHEMA_VERSION + 1
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(f'PRAGMA user_version = {newer}')
+    before = (_snapshot(path), _version(path))
+    monkeypatch.setattr(core, '_newer_warned', False)
+    caplog.set_level('WARNING')
+
+    observer = Observer(path)
+    for i in range(5):
+        observer.callback(HOOK)(**_payload(i))  # the Hermes hook never raises
+    assert observer.close(timeout=15)
+    for i in range(3):
+        with sdk.track('bot', home=home) as call:  # nor does the SDK's context manager
+            call['model'] = f'm{i}'
+    with pytest.raises(core.LedgerTooNew):  # a direct write says so, for the CLI handlers that already catch sqlite3.Error
+        sdk.record_many([{**event, 'event_id': 'e2'}], home)
+    with pytest.raises(core.LedgerTooNew):
+        core.connect_writer(path)
+
+    warnings = [r for r in caplog.records if 'newer tokenscope' in r.getMessage()]
+    assert len(warnings) == 1 and 'Upgrade tokenscope' in warnings[0].getMessage()  # once per process, not per call
+    assert not [r for r in caplog.records if r is not warnings[0] and r.levelname == 'WARNING']
+    assert (_snapshot(path), _version(path)) == before  # no row, counter or version changed
+    assert core.summary(path)['requests'] == 1  # read-only reports still work
+    assert main(['--db', str(path), 'stats']) == 0
+    assert json.loads(capsys.readouterr().out)['requests'] == 1
+    assert main(['--db', str(path), 'doctor']) == 1  # flagged
+    health = json.loads(capsys.readouterr().out)
+    assert health['schema_version'] == newer and health['schema_supported'] == core.LEDGER_SCHEMA_VERSION
+
+
+def test_doctor_shows_the_schema_version_of_a_current_ledger(tmp_path, capsys):
+    path = tmp_path / 'ledger.sqlite3'
+    core.connect_writer(path).close()
+    assert main(['--db', str(path), 'doctor']) == 0
+    health = json.loads(capsys.readouterr().out)
+    assert health['schema_version'] == health['schema_supported'] == core.LEDGER_SCHEMA_VERSION
+
+
+def test_released_steps_run_exactly_the_frozen_ddl():
+    def statements(ddl):  # the steps run these; leading whitespace is not DDL
+        return [s.strip() for s in ddl.split(';')]
+    assert statements(core.SCHEMA_V1) == statements(SCHEMA_BASELINE)
+    assert statements(core.SCHEMA_V1 + core.SCHEMA_V2) == statements(SCHEMA_RETENTION) == statements(core.SCHEMA)
+
+
+def test_cachebust_off_on_a_newer_ledger_says_to_upgrade_not_retention(tmp_path):
+    from tokenscope import cachebust
+    path = tmp_path / 'ledger.sqlite3'
+    core.connect_writer(path).close()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(f'PRAGMA user_version = {core.LEDGER_SCHEMA_VERSION + 1}')
+    out = cachebust.forget(tmp_path, path, wait_s=0.2)
+    assert out['fingerprint_rows_deleted'] is None
+    assert 'upgrade tokenscope' in out['fingerprint_rows_note'] and 'retention' not in out['fingerprint_rows_note']

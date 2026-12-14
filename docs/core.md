@@ -47,6 +47,16 @@ From 0.6 a side table `request_timing(event_id, first_chunk_at, finish_reason)` 
 - Normal callbacks project only bounded request metadata, never bodies or credentials. The nonblocking queue drops incoming rows when full. The worker owns SQLite, disk admission, retention and bounded busy/locked retries. Health distinguishes drops, retries, duplicates, exhausted retries and permanent failures. Clean unload allows up to three seconds to drain; exact crash-loss counts are unknown. See [ledger pilot](ledger-pilot.md) for the replay window, budget and what counters mean. The opt-in [loopback fixture](context-attribution.md) additionally projects one text slot in memory and never saves the text.
 - This is not a transport tap. It cannot see a start with no terminal event, physical retries hidden inside a transport/SDK, or surfaces that bypass these hooks (e.g. the separate Codex app-server loop). Unsupported and untested routes or Hermes versions may report less than expected. No account reconciliation or cross-profile read is attempted.
 
+## Versioning policy
+
+Downstream tools depend on two things: the SQLite ledger and the JSON that commands print. Each has its own version.
+
+**Ledger schema (`PRAGMA user_version`).** `tokenscope.core.LEDGER_SCHEMA_VERSION` is the schema version the code writes; the ledger stores it in `user_version`. Every change to the ledger schema (a table, column, index or meaning) adds one numbered, ordered, idempotent step to `core.UPGRADE_STEPS` *and* bumps the constant, with a test that freezes the previous schema in `tests/test_upgrade.py`. Never edit a released step or its DDL: add a new step instead. The steps so far: 1 baseline tables, 2 receipt-time retention, 3 cache fingerprints and request timing. Opening a ledger for writing applies the missing steps and stamps the version in one write transaction, so a crash or a second process never half-applies or repeats a step. A ledger from before versioning (`user_version` 0) is upgraded from what its tables actually contain; nothing is re-run or dropped. Changes stay additive, so older readers keep working on a newer ledger. `tokenscope doctor` prints `schema_version` and `schema_supported`.
+
+**Older code on a newer ledger.** If `user_version` is above what the running code supports, tokenscope does not write: it records nothing, never modifies the ledger, logs one warning per process (that a newer tokenscope wrote it, and to upgrade) and never raises into the Hermes hook or the SDK `track()`. The CLI write commands exit with their usual "could not write ledger" status. Reports (`stats`, `status`, `task`, ...) still read it, and `doctor` exits nonzero.
+
+**JSON output tags (`tokenscope.X.vN`).** Bump `N` when a field is removed, renamed, retyped or changes meaning. Adding an optional field is not a bump: consumers must ignore fields they do not know. A bump ships with a CHANGELOG entry under Changed.
+
 ## Verification and evidence
 
 ```bash
