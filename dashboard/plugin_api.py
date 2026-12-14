@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Annotated
@@ -232,6 +233,8 @@ def get_cachebust():
 # ---- v2 routes: aggregates over every profile; nothing from the request reaches a path or SQL ----
 CACHE_TTL = 30  # seconds; keeps repeated page loads cheap
 _cache: dict = {}
+_flight: dict = {}  # route key -> lock: a duplicate request waits for the first instead of recomputing
+_flight_guard = threading.Lock()
 
 
 def _root():
@@ -245,6 +248,7 @@ def _v2(name, profile, all_profiles, days, build, fresh=None):
     The scope actually used is returned as ``scope`` and is what the page shows."""
     try:
         from tokenscope import dashboard_data, sources
+        sources.SCAN_TTL = CACHE_TTL  # routes load the same ledgers/state.db at once: share one scan, never repeat it
     except Exception as exc:  # health: allow BLE001 -- class name only
         return {"status": "unavailable", "issues": [f"tokenscope could not be imported by the dashboard process ({type(exc).__name__})"]}
     try:
@@ -255,16 +259,19 @@ def _v2(name, profile, all_profiles, days, build, fresh=None):
             return {"status": "error", "issues": ["unknown profile"]}
         days = dashboard_data.clamp_days(days)
         key = (name, str(root), profile, days)
-        hit = _cache.get(key) if name != "context" else None  # context carries chat age: never cached
         only = [profile] if profile else None
-        if hit and time.monotonic() - hit[0] < CACHE_TTL:
-            return fresh(dashboard_data, root, only, hit[1]) if fresh else hit[1]
-        out = {"status": "ok", "scope": {"mode": "profile" if profile else "all", "profile": profile},
-               **build(dashboard_data, root, only, days)}
+        with _flight_guard:
+            lock = _flight.setdefault(key, threading.Lock()) if name != "context" else threading.Lock()
+        with lock:  # single flight per route+scope; the first caller computes, the rest read its cache
+            hit = _cache.get(key) if name != "context" else None  # context carries chat age: never cached
+            if hit and time.monotonic() - hit[0] < CACHE_TTL:
+                return fresh(dashboard_data, root, only, hit[1]) if fresh else hit[1]
+            out = {"status": "ok", "scope": {"mode": "profile" if profile else "all", "profile": profile},
+                   **build(dashboard_data, root, only, days)}
+            if name != "context":
+                _cache[key] = (time.monotonic(), out)
     except Exception as exc:  # health: allow BLE001 -- class name only
         return {"status": "error", "issues": [f"{name} raised {type(exc).__name__}"]}
-    if name != "context":
-        _cache[key] = (time.monotonic(), out)
     try:
         return fresh(dashboard_data, root, only, out) if fresh else out
     except Exception as exc:  # health: allow BLE001 -- class name only

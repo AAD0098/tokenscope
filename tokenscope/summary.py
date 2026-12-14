@@ -40,7 +40,7 @@ def calendar_bounds(days, now):
     return day.timestamp(), (day - datetime.timedelta(days=7 if days > 1 else 1)).timestamp()
 
 
-def build(home, only=None, days=1, now=None, home_dir=None, calendar=False, multipliers=None):
+def build(home, only=None, days=1, now=None, home_dir=None, calendar=False, multipliers=None, light=False):
     now = now or time.time()
     cfg = load_config(home)
     mult = {**(cfg.get('multipliers') or {}), **(multipliers or {})}  # explicit multipliers win over limits.json
@@ -53,11 +53,11 @@ def build(home, only=None, days=1, now=None, home_dir=None, calendar=False, mult
     cur = [r for r in rows if r['started_at'] > start]
     prev = [r for r in rows if pstart <= r['started_at'] <= pend and r['started_at'] <= start]
     meta = load_sessions(home)
-    results = load_tool_results(home, only, since=start)
+    results = [] if light else load_tool_results(home, only, since=start)  # light: the caller wants no tools/waste
     by = _weigh(cur, meta, mult)
     proj = projects_report(cur, meta, home_dir=home_dir, top=4, multipliers=mult)  # one extra row only tells us the list was cut
-    tools = tools_report(results, top=3)
-    waste = waste_report(cur, results)
+    tools = dict(tools=[]) if light else tools_report(results, top=3)
+    waste = dict(findings=[]) if light else waste_report(cur, results)
     total = sum(by['model'].values())
     ptotal = sum(_weighted_total(r, DEFAULT_WEIGHTS, mult, meta) for r in prev if usage_known(r))
     unknown, punknown = sum(not usage_known(r) for r in cur), sum(not usage_known(r) for r in prev)
@@ -72,8 +72,8 @@ def build(home, only=None, days=1, now=None, home_dir=None, calendar=False, mult
                 truncated=dict(by_model=len(by['model']) > 3, by_profile=len(by['profile']) > 3, by_project=len(proj['projects']) > 3),
                 tools=tools['tools'], waste=waste['findings'],
                 top_context=max((prompt_size(r) for r in cur if r['kind'] == 'main'), default=0),
-                windows=windows_report(load_requests(home, only, since=now - 7 * 86400), now,
-                                       multipliers=mult, meta=meta, route_limits=cfg.get('routes'))['routes'])
+                windows=[] if light else windows_report(load_requests(home, only, since=now - 7 * 86400), now,
+                                                        multipliers=mult, meta=meta, route_limits=cfg.get('routes'))['routes'])
 
 
 def first_action(d):

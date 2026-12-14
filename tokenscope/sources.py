@@ -8,6 +8,8 @@ import os
 import re
 import shlex
 import sqlite3
+import threading
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -63,7 +65,7 @@ def _ro(path):
     return sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True)
 
 
-def load_requests(home, only=None, since=None, columns=None):
+def _load_requests(home, only=None, since=None, columns=None):
     """Successful ledger rows from all profiles, each tagged with 'profile'. `columns` (a tuple of requests-table column
     names, must include started_at) keeps only those fields per row: a caller that reads a handful of fields
     avoids holding the other ~15 for every call. A column a ledger lacks raises ValueError (it is never read as an
@@ -305,7 +307,7 @@ def _unreferenced(content, later_words):
     return not any(i in later_words for i in ids)
 
 
-def load_tool_results(home, only=None, since=None, big_tokens=20_000):
+def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
     """One dict per tool result: session, tool, chars, ts, later_calls (assistant turns after it, stopping at a
     detected compression summary), bounded (such a boundary exists), path (read_file basename), unreferenced
     (heuristic, results >= big_tokens only: no later assistant text/tool args shares a distinctive identifier).
@@ -401,6 +403,60 @@ def load_tool_results(home, only=None, since=None, big_tokens=20_000):
         except sqlite3.Error:
             continue
     return out
+
+
+# ---- short-lived scan cache (opt-in) -------------------------------------------------------------------------
+# The dashboard fires several routes at once and each used to re-read the same ledgers and state.db (about 3 s per
+# tool-result scan, and the scans fight for the GIL, so seven routes took 26 s instead of 4). With SCAN_TTL > 0 an
+# identical scan within the TTL is shared, and a second caller waits for the first instead of repeating it.
+# A CLI process runs once, so the default (0) caches nothing. Callers get copies, never the cached rows.
+SCAN_TTL = 0
+_SCAN_MAX = 8
+_scan = {}  # key -> (monotonic time, rows)
+_scan_locks = {}
+_scan_guard = threading.Lock()
+
+
+def _memo(kind, home, only, since, extra, load, ts_key):
+    """Rows of ``load(home, only, floor)`` shared for SCAN_TTL seconds. ``floor`` is ``since`` rounded down to the
+    minute so concurrent callers (whose ``since`` differ by milliseconds) share one scan; each caller then gets
+    exactly its own window by filtering on ``ts_key``."""
+    if SCAN_TTL <= 0 or since is None:
+        return load(home, only, since)
+    floor = since - since % 60
+    key = (kind, str(Path(home)), tuple(only) if only is not None else None, floor, extra)
+    with _scan_guard:
+        lock = _scan_locks.setdefault(key, threading.Lock())
+    with lock:  # single flight: concurrent identical scans wait here and then hit the cache
+        hit = _scan.get(key)
+        if not hit or time.monotonic() - hit[0] >= SCAN_TTL:
+            try:
+                rows = load(home, only, floor)
+            except BaseException:
+                with _scan_guard:  # a failed scan caches nothing; drop its lock so keys that never succeed don't leak
+                    if key not in _scan:
+                        _scan_locks.pop(key, None)
+                raise
+            hit = (time.monotonic(), rows)  # keep a local: another thread may evict the key right after the guard
+            with _scan_guard:
+                _scan[key] = hit
+                for k in sorted(_scan, key=lambda k: _scan[k][0])[:max(0, len(_scan) - _SCAN_MAX)]:
+                    _scan.pop(k, None)
+                    _scan_locks.pop(k, None)
+    return [dict(r) for r in hit[1] if (r.get(ts_key) or 0) >= since]
+
+
+def load_requests(home, only=None, since=None, columns=None):
+    """See ``_load_requests``; shared across concurrent callers when SCAN_TTL > 0."""
+    if columns is not None and not (isinstance(columns, (tuple, list)) and columns):
+        return _load_requests(home, only, since, columns)  # malformed: let the loader reject it, uncached
+    return _memo('requests', home, only, since, tuple(columns) if columns else None,
+                 lambda h, o, f: _load_requests(h, o, f, columns), 'started_at')
+
+
+def load_tool_results(home, only=None, since=None, big_tokens=20_000):
+    """See ``_load_tool_results``; shared across concurrent callers when SCAN_TTL > 0."""
+    return _memo('results', home, only, since, big_tokens, lambda h, o, f: _load_tool_results(h, o, f, big_tokens), 'ts')
 
 
 def load_config(home):

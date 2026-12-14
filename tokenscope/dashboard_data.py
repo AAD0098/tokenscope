@@ -43,8 +43,8 @@ def overview(home, only=None, days=7, now=None):
         return {k: to_100([[n, round(100 * w / total)] for n, w in d[k]] if k == 'by_project' else d[k], d['truncated'][k] or (k == 'by_project' and sum(w for _, w in d[k]) < (d['weighted'] or 0)))  # left-out weight = cut
                 if k.startswith('by_') else d[k] for k in keep}
 
-    return dict(label=LABEL, week_days=days, today=pick(summary.build(home, _only(only), 1, now)),
-                week=pick(summary.build(home, _only(only), days, now)))
+    return dict(label=LABEL, week_days=days, today=pick(summary.build(home, _only(only), 1, now, light=True)),  # light: no tool/waste scan the page never shows
+                week=pick(summary.build(home, _only(only), days, now, light=True)))
 
 
 def _breakdown(home, only, days, now, pad=0):
