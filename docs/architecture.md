@@ -12,4 +12,6 @@
 
 **Routing.** Recommendations compare only permitted, capable candidates with known budget headroom and enough outcomes. Manual selections take precedence. No switching, budget termination or shell execution. Defer statistical training and active enforcement.
 
+**Dashboard caching.** One primitive, `tokenscope/ttlcache.py`: a bounded TTL + LRU map with per-key single flight. Route payloads (256 entries, 30 s) and shared ledger/state.db scans (8 entries, 2M row x column cells) both use it; scans are dropped 5 s after the last route finishes, so an idle dashboard holds only small aggregate payloads. Flight records live only while a computation runs; a failure is shared with its waiters and never cached. Counters are visible at `GET /diagnostics`, which holds no keys or values. No persistent derived-aggregate layer: measured scans are dominated by reading Hermes `state.db`, which TokenScope must not index (see [performance-report-v0.8.2.md](performance-report-v0.8.2.md)).
+
 **Evidence.** Isolated hook dispatch, simulated providers, offline fixtures and real provider reports are separate evidence classes. Do not derive a production saving or quality claim from excerpt size. See core.md, dashboard.md and implementation-plan.md for concrete coverage and release gates.

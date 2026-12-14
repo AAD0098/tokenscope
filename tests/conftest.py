@@ -28,5 +28,4 @@ def _scan_cache_off():
     for m in [m for k, m in list(sys.modules.items()) if k.endswith('tokenscope.sources') or k == 'tokenscope.sources']:
         if hasattr(m, 'SCAN_TTL'):
             m.SCAN_TTL = 0
-            m._scan.clear()
-            m._scan_locks.clear()
+            m.scan_cache_clear()

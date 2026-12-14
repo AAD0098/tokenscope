@@ -1,0 +1,9 @@
+cold  page median 199.433s p95 490.051s  connects 45  sql 1142  loads {'load_requests': 5, 'load_sessions': 5, 'load_tool_results': 1, 'load_latency_rows': 1, 'ledger_start': 1}
+      recommendations=199.138  context=0.787  overview=0.973  tools=195.079  waste=195.080  windows=0.706  optimise=199.426
+warm  page median 0.738s p95 0.753s  connects 24  sql 39  loads {'load_requests': 3, 'load_sessions': 3}
+      recommendations=0.670  context=0.685  overview=0.737  tools=0.000  waste=0.000  windows=0.440  optimise=0.000
+stale page median 195.104s p95 435.341s  connects 45  sql 1142  loads {'load_requests': 5, 'load_sessions': 5, 'load_tool_results': 1, 'load_latency_rows': 1, 'ledger_start': 1}
+      recommendations=194.757  context=0.711  overview=0.935  tools=191.117  waste=191.118  windows=0.688  optimise=195.101
+staggered page median 183.321s p95 207.382s  connects 45  sql 1142  loads {'load_requests': 5, 'load_sessions': 5, 'load_tool_results': 1, 'load_latency_rows': 1, 'ledger_start': 1}
+      recommendations=183.022  context=0.649  overview=0.703  tools=178.862  waste=178.713  windows=0.042  optimise=182.416
+rss end 220MB peak 545MB  tracemalloc {'cold': {'py_peak_mb': 430.36193561553955, 'py_current_mb': 2.248520851135254}, 'warm': {'py_peak_mb': 23.452613830566406, 'py_current_mb': 6.931187629699707}, 'stale': {'py_peak_mb': 430.6329984664917, 'py_current_mb': 2.264455795288086}, 'staggered': {'py_peak_mb': 430.6390542984009, 'py_current_mb': 2.2712182998657227}, 'py_retained_mb': 2.242955207824707, 'py_retained_idle_mb': 1.7030344009399414}  caches {'routes.entries': 4, 'routes.weight': 0, 'routes.in_flight': 0, 'routes.evictions': 0, 'routes.expired': 6, 'scans.entries': 1, 'scans.weight': 9774, 'scans.in_flight': 0, 'scans.evictions': 0, 'scans.expired': 15, 'active_routes': 0}

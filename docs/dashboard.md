@@ -33,7 +33,7 @@ question. `GET /summary` and its backend tests remain, unused by the page.
 Each section loads, fails and empties independently. Loading: "Loading …". HTTP/network failure: "Could not reach the
 dashboard". Payload `status: unavailable` (tokenscope not importable): "could not be loaded where the dashboard runs (<exception class>)" (plus one
 page-level notice when recommendations and usage both say so). `status: error`: "could not be computed". Empty: a plain sentence
-per section. Refresh re-requests everything.
+per section. Refresh re-requests everything; the backend answers repeats within 30 s from a bounded cache, and identical requests in flight are computed once.
 
 The page sends `all=1` on every call. The server lets `all` win over any `?profile=` the host appends from its switcher,
 and returns the scope it used (`scope`); the header shows that ("All profiles on this machine" / "Profile X only").

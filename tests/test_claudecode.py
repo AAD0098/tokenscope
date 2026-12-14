@@ -280,6 +280,74 @@ def test_streaming_capture_is_completed_by_reingest(tmp_path):  # review 4
         assert db.execute('SELECT output_tokens FROM requests ORDER BY output_tokens').fetchall() == [(5,), (409,)]
 
 
+def test_partially_stored_response_is_upgraded_by_a_later_run(tmp_path):
+    """A response stored mid-stream (one content block > IN_PROGRESS s) used to keep its partial output_tokens forever
+    (docs/claude-code.md limit). A later run raises it, fills unknown input parts, never lowers anything, and adds
+    no second row."""
+    part = {'input_tokens': 2, 'output_tokens': 5}
+    proj = write(tmp_path, [asst(0, 'm1', 'r1', usage=part)])  # aged file: stored at once, with 5
+    assert claudecode.ingest(proj, tmp_path / 'h')['written'] == 1
+    done = {'input_tokens': 2, 'cache_read_input_tokens': 100, 'cache_creation_input_tokens': 10, 'output_tokens': 409}
+    proj = write(tmp_path, [asst(0, 'm1', 'r1', usage=part), asst(1, 'm1', 'r1', usage=done)])
+    out = claudecode.ingest(proj, tmp_path / 'h')
+    assert (out['calls'], out['written'], out['duplicates'], out['upgraded']) == (1, 0, 1, 1)
+    db_path = sdk.ledger_path(tmp_path / 'h', 'claude-code')
+    q = 'SELECT input_tokens, output_tokens, cached_input_tokens, cache_write_tokens FROM requests'
+    with sqlite3.connect(db_path) as db:
+        assert db.execute(q).fetchall() == [(112, 409, 100, 10)]
+    again = claudecode.ingest(proj, tmp_path / 'h')  # idempotent
+    assert (again['written'], again['upgraded']) == (0, 0)
+    proj = write(tmp_path, [asst(0, 'm1', 'r1', usage={'input_tokens': 1, 'output_tokens': 3})])  # an older copy
+    assert claudecode.ingest(proj, tmp_path / 'h')['upgraded'] == 0
+    with sqlite3.connect(db_path) as db:
+        assert db.execute(q).fetchall() == [(112, 409, 100, 10)]
+
+
+def test_upgrade_is_skipped_on_dry_run_and_for_events_this_run_wrote(tmp_path):
+    proj = write(tmp_path, [asst(0, 'm1', 'r1', usage={'output_tokens': 5})])
+    assert claudecode.ingest(proj, tmp_path / 'h', dry_run=True)['upgraded'] == 0
+    assert claudecode.ingest(proj, tmp_path / 'h')['upgraded'] == 0
+    # mixed batch: one stored-and-partial, one new -> one written, one upgraded
+    proj = write(tmp_path, [asst(0, 'm1', 'r1', usage={'output_tokens': 50}), asst(1, 'm2', 'r2', usage={'output_tokens': 7})])
+    out = claudecode.ingest(proj, tmp_path / 'h')
+    assert (out['written'], out['duplicates'], out['upgraded']) == (1, 1, 1)
+
+
+def test_upgrade_never_writes_an_event_validation_rejects(tmp_path, monkeypatch):
+    home = tmp_path / 'h'
+    good = {'agent': 'claude-code', 'event_id': 'cc-x', 'kind': 'main', 'outcome': 'success', 'started_at': 1000.0, 'output_tokens': 5}
+    assert sdk.record_many([good], home) == (1, [])
+    bad = dict(good, output_tokens='999')  # wrong type: validate() rejects it
+    assert sdk.record_many([bad], home)[1]
+    assert claudecode._upgrade([bad], home) == 0
+    with sqlite3.connect(sdk.ledger_path(home, 'claude-code')) as db:
+        assert db.execute('SELECT output_tokens FROM requests').fetchall() == [(5,)]
+
+
+def test_upgrade_fills_input_parts_only_as_a_consistent_group(tmp_path):
+    """A stored input total with unknown parts is not given parts that do not add up to it."""
+    home = tmp_path / 'h'
+    assert sdk.record_many([{'agent': 'claude-code', 'event_id': 'cc-y', 'kind': 'main', 'outcome': 'success', 'started_at': 1000.0,
+                             'input_tokens': 10, 'output_tokens': 1}], home) == (1, [])
+    later = {'agent': 'claude-code', 'event_id': 'cc-y', 'kind': 'main', 'outcome': 'success', 'started_at': 1000.0, 'input_tokens': 500,
+             'cached_input_tokens': 400, 'cache_write_tokens': 50, 'output_tokens': 2}
+    assert claudecode._upgrade([later], home) == 1
+    with sqlite3.connect(sdk.ledger_path(home, 'claude-code')) as db:
+        assert db.execute('SELECT input_tokens, cached_input_tokens, cache_write_tokens, output_tokens FROM requests').fetchone() == (10, None, None, 2)
+
+
+def test_upgrade_failure_does_not_fail_an_ingest_that_committed(tmp_path, monkeypatch):
+    proj = write(tmp_path, [asst(0, 'm1', 'r1', usage={'output_tokens': 5})])
+    claudecode.ingest(proj, tmp_path / 'h')
+    proj = write(tmp_path, [asst(0, 'm1', 'r1', usage={'output_tokens': 9}), asst(1, 'm2', 'r2', usage={'output_tokens': 7})])
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError('database is locked')
+    monkeypatch.setattr(claudecode.core, 'connect_writer', locked)
+    out = claudecode.ingest(proj, tmp_path / 'h')
+    assert out['written'] == 1 and out['upgraded'] is None and out['issues'] == ['upgrade skipped: OperationalError']
+
+
 def test_merge_across_files_uses_max_and_fills_parts(tmp_path):  # review 4, 7
     full = {'input_tokens': 2, 'cache_read_input_tokens': 100, 'cache_creation_input_tokens': 10, 'output_tokens': 50}
     write(tmp_path, [asst(0, 'm1', 'r1', usage={'input_tokens': 2, 'output_tokens': 5})], name='a')

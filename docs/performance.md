@@ -2,7 +2,15 @@
 
 TokenScope is a profiler, so it should be cheap to run. Every report is read-only and opens ledgers and `state.db` with SQLite read-only; nothing is kept in a daemon. The only code on the agent's hot path is the observer hook, which writes one row per API call (about 4 ms per call on a laptop, measured with `tokenscope.core.record`; the call it measures takes seconds).
 
-## Measured
+## v0.8.2
+
+The v0.8.2 hardening (bounded dashboard caches, windowed tool-result scan) is measured before/after in
+[performance-report-v0.8.2.md](performance-report-v0.8.2.md). On the same 365-day demo, Python 3.14: dashboard cold page
+(seven routes at once) 1.61 s -> 1.07 s, 7-day CLI reports 1.64-1.77 s -> 1.11-1.23 s, Python heap held once the page
+is idle 16 MB -> 2 MB, and lock/cache entries stay bounded over 400 refresh cycles. The table below is the v0.8.1 measurement
+(Python 3.13) and is kept for comparison. Benchmark the dashboard with `scripts/bench_dashboard.py`.
+
+## Measured (v0.8.1)
 
 Windows 11, Python 3.13, one process per command, `scripts/bench_cli.py` (peak working set, including a 34 MB interpreter and import baseline). Data is synthetic and reproducible:
 

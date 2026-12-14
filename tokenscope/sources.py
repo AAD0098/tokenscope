@@ -8,13 +8,13 @@ import os
 import re
 import shlex
 import sqlite3
-import threading
-import time
 from contextlib import closing
 from pathlib import Path
 
 from .core import reader
+from .ttlcache import TTLCache
 
+READ_TOOLS = frozenset({'read_file', 'Read'})  # whole-file reads (attrib, optimise): the only results whose path is read
 EXCLUDE_MARKER = 'exclude'  # an empty <profile>/tokenscope/exclude file leaves that profile out of reports
 
 
@@ -262,6 +262,18 @@ def command_family(command, depth=0):
 
 
 _MEMO_MAX_LEN = 4000  # longer commands are rare and one-off; caching them would only pin memory
+_PLAIN_ID = re.compile(r'[A-Za-z0-9_.:-]{1,200}')  # tool-call ids as providers issue them (call_..., toolu_...)
+
+
+def _sqlite_order(v):
+    """Sort key matching SQLite's ORDER BY across storage classes: NULL < numbers < text < blobs."""
+    if v is None:
+        return (0,)
+    if isinstance(v, (int, float)):
+        return (1, v)
+    if isinstance(v, str):
+        return (2, v.encode('utf-8', 'surrogatepass'))  # BINARY collation compares UTF-8 bytes
+    return (3, bytes(v))
 
 
 def _lex_family(command, depth):
@@ -320,16 +332,24 @@ def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
             act = 'active = 1' if 'active' in cols else '1 = 1'  # older schemas have no active column
             seq = {}
             for sid, role, name, cid, n, ts, mid, summ in db.execute(
-                    f"SELECT session_id, role, tool_name, tool_call_id, length(content), timestamp, id, {flag} FROM messages "
+                    # length() reads a row's overflow pages: only results need it (assistant/boundary sizes are unused)
+                    f"SELECT session_id, role, tool_name, tool_call_id, CASE WHEN role = 'tool' THEN length(content) END, "
+                    f"timestamp, id, {flag} FROM messages "
                     f"WHERE {act} AND (role IN ('tool','assistant') OR {flag} = 1) ORDER BY session_id, timestamp, id"):
                 seq.setdefault(sid, []).append(('boundary' if summ else role, name, cid, n or 0, ts, mid))
             big = {sid for sid, items in seq.items() if any(r == 'tool' and n // 4 >= big_tokens for r, _, _, n, *_ in items)}
+            # Only sessions with a result inside the window produce rows, so only their assistant rows are fetched
+            # (v0.8.1 fetched every assistant row in history: ~1 s per state.db whatever the window).
+            live = set(seq) if since is None else {
+                sid for sid, items in seq.items() if any(r == 'tool' and name and (ts or 0) >= since for r, name, _, _, ts, _ in items)}
             # ONE ordered walk over the assistant rows (messages has no session_id index, so a query per session would
             # rescan the whole table each time). The sorter only carries (session_id, id, active); each row's text is then
             # fetched by primary key, and `content` only for sessions that have a big result, so no message text sits in
             # SQLite's sort buffer or temp files and only ONE session's word sets are held in memory.
             args, fams = {}, {}  # (session, tool_call id) -> path (read_file) / command family (terminal)
-            args_any, fams_any = {}, {}  # same, by call id alone: fallback when a result's call sits in another session
+            # Same, by call id alone: fallback when a result's call sits in another session. Values are
+            # (session, row id, value): the LAST definition in (session_id, id) order wins, whichever pass found it.
+            args_any, fams_any = {}, {}
             fix = []  # (row, tool_call_id): path/family are filled once every session was read
             built = {}  # session -> its result rows; emitted in session order after all DB work succeeded
 
@@ -357,7 +377,12 @@ def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
                 rows.reverse()
                 built[sid] = rows
 
-            def calls(sid, tc):
+            def last(m, key, at, value):  # keep the definition v0.8.1's `ORDER BY session_id, id` walk saw last
+                if key not in m or m[key][0] <= at:
+                    m[key] = (at, value)
+
+            def calls(sid, mid, tc, live_session=True):
+                at = (_sqlite_order(sid), _sqlite_order(mid))
                 try:
                     for call in json.loads(tc):
                         fn = call.get('function') or {}
@@ -365,14 +390,18 @@ def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
                         if fn.get('name') == 'terminal':
                             a = fn.get('arguments')
                             a = json.loads(a or '{}') if isinstance(a, str) else a
-                            fam = command_family((a or {}).get('command') if isinstance(a, dict) else None)
+                            fam = (a or {}).get('command') if isinstance(a, dict) else None  # classified lazily below
                             for key in keys:
-                                fams[sid, key] = fams_any[key] = fam
+                                if live_session:
+                                    fams[sid, key] = fam
+                                last(fams_any, key, at, fam)
                         if fn.get('name') == 'read_file':
                             path = (json.loads(fn.get('arguments') or '{}') or {}).get('path')
                             if isinstance(path, str):
                                 for key in keys:
-                                    args[sid, key] = args_any[key] = path.replace('\\', '/')
+                                    if live_session:
+                                        args[sid, key] = path.replace('\\', '/')
+                                    last(args_any, key, at, path.replace('\\', '/'))
                 except (ValueError, TypeError, AttributeError):
                     return
 
@@ -381,25 +410,52 @@ def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
             for sid, group in itertools.groupby(
                     db.execute(f"SELECT session_id, id, {act} FROM messages WHERE role='assistant' ORDER BY session_id, id"),
                     key=lambda r: r[0]):
+                if sid not in live:
+                    continue
                 atext = {}
                 for _, mid, active in group:
                     c, tc = db.execute(fetch_all if sid in big else fetch_calls, (mid,)).fetchone()
                     if sid in big and active:  # an inactive row's text never counts as "later"; its calls still resolve results
                         atext[mid] = _words(((c or '') + ' ' + (tc or '')).replace('\\\\', '/').replace('\\', '/').lower())
                     if tc is not None:
-                        calls(sid, tc)
+                        calls(sid, mid, tc)
                 if sid in seq:
                     build(sid, seq[sid], atext)
-            for sid, items in seq.items():  # sessions with no assistant row (tool-only): nothing to look up
+            for sid in live:  # live sessions with no assistant row (tool-only): nothing to look up
                 if sid not in built:
-                    build(sid, items, {})
+                    build(sid, seq[sid], {})
+            # A result whose own session does not define its call resolves by call id across ALL sessions. The sessions
+            # the window skipped are read once (tool_calls only, streamed, unsorted) and only for such call ids.
+            # Only fields a report reads count: `path` of read-tool results (attrib, optimise) and `family` of terminal
+            # results. Other rows keep v0.8.1's own-session-then-any lookup over whatever this scan saw.
+            orphans = {cid for row, cid in fix if cid and (
+                (row['tool'] in READ_TOOLS and (row['session'], cid) not in args)
+                or ('family' in row and (row['session'], cid) not in fams))}
+            if orphans:
+                # Plain ids (the provider alphabet) appear verbatim in the JSON text, so a regex skips the json.loads of
+                # rows that cannot match. Any other id (escaped, non-str) disables the shortcut: every row is parsed.
+                plain = len(orphans) <= 512 and all(isinstance(o, str) and _PLAIN_ID.fullmatch(o) for o in orphans)
+                needle = re.compile('|'.join(map(re.escape, sorted(orphans)))).search if plain else None
+                for sid, mid, tc in db.execute("SELECT session_id, id, tool_calls FROM messages "
+                                               "WHERE role='assistant' AND tool_calls IS NOT NULL"):
+                    if sid in live or (needle is not None and isinstance(tc, str) and not needle(tc)):
+                        continue
+                    calls(sid, mid, tc, live_session=False)
+            # Only commands a reported result points at are classified (shlex was ~70% of this scan when every terminal
+            # call in history was); the memo lives for this scan only, so no command text outlives it.
+            memo = {}
+
+            def family(cmd):
+                if cmd not in memo:
+                    memo[cmd] = command_family(cmd) if not isinstance(cmd, str) or len(cmd) > _MEMO_MAX_LEN else _lex_family(cmd, 0)
+                return memo[cmd]
             for row, cid in fix:
                 key = row['session'], cid
-                row['path'] = args.get(key, args_any.get(cid))
+                row['path'] = args[key] if key in args else (args_any[cid][1] if cid in args_any else None)
                 if 'family' in row:
-                    row['family'] = fams.get(key, fams_any.get(cid, 'other'))
+                    row['family'] = family(fams[key]) if key in fams else (family(fams_any[cid][1]) if cid in fams_any else 'other')
             for sid in seq:
-                out.extend(built[sid])
+                out.extend(built.get(sid, ()))
         except sqlite3.Error:
             continue
     return out
@@ -410,11 +466,24 @@ def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
 # tool-result scan, and the scans fight for the GIL, so seven routes took 26 s instead of 4). With SCAN_TTL > 0 an
 # identical scan within the TTL is shared, and a second caller waits for the first instead of repeating it.
 # A CLI process runs once, so the default (0) caches nothing. Callers get copies, never the cached rows.
+# Bounded twice: at most SCAN_MAX_ENTRIES scans and SCAN_MAX_CELLS row x column cells in total (about 68 bytes per
+# cell measured on CPython 3.14, so ~136 MB at worst); a scan bigger than the whole budget is used once, never kept.
+# The dashboard drops every scan 5 s after its last route finishes (scan_cache_clear), so an idle page holds none.
 SCAN_TTL = 0
-_SCAN_MAX = 8
-_scan = {}  # key -> (monotonic time, rows)
-_scan_locks = {}
-_scan_guard = threading.Lock()
+SCAN_MAX_ENTRIES = 8
+SCAN_MAX_CELLS = 2_000_000
+_scans = TTLCache(ttl=0, max_entries=SCAN_MAX_ENTRIES, max_weight=SCAN_MAX_CELLS,
+                  weigh=lambda rows: sum(len(r) for r in rows), name='scans')
+
+
+def scan_cache_clear():
+    """Drop every shared scan (running scans finish normally)."""
+    _scans.clear()
+
+
+def scan_cache_stats():
+    """Counters only (no keys, no rows); ``weight`` is in row x column cells."""
+    return _scans.stats()
 
 
 def _memo(kind, home, only, since, extra, load, ts_key):
@@ -425,25 +494,9 @@ def _memo(kind, home, only, since, extra, load, ts_key):
         return load(home, only, since)
     floor = since - since % 60
     key = (kind, str(Path(home)), tuple(only) if only is not None else None, floor, extra)
-    with _scan_guard:
-        lock = _scan_locks.setdefault(key, threading.Lock())
-    with lock:  # single flight: concurrent identical scans wait here and then hit the cache
-        hit = _scan.get(key)
-        if not hit or time.monotonic() - hit[0] >= SCAN_TTL:
-            try:
-                rows = load(home, only, floor)
-            except BaseException:
-                with _scan_guard:  # a failed scan caches nothing; drop its lock so keys that never succeed don't leak
-                    if key not in _scan:
-                        _scan_locks.pop(key, None)
-                raise
-            hit = (time.monotonic(), rows)  # keep a local: another thread may evict the key right after the guard
-            with _scan_guard:
-                _scan[key] = hit
-                for k in sorted(_scan, key=lambda k: _scan[k][0])[:max(0, len(_scan) - _SCAN_MAX)]:
-                    _scan.pop(k, None)
-                    _scan_locks.pop(k, None)
-    return [dict(r) for r in hit[1] if (r.get(ts_key) or 0) >= since]
+    _scans.ttl = SCAN_TTL
+    rows = _scans.get_or_compute(key, lambda: load(home, only, floor))
+    return [dict(r) for r in rows if (r.get(ts_key) or 0) >= since]
 
 
 def load_requests(home, only=None, since=None, columns=None):

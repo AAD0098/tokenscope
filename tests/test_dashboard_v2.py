@@ -69,7 +69,7 @@ def test_context_top_three_by_recency(api):
     for i, name in enumerate(("a", "b", "c")):
         (api.home / "profiles" / name).mkdir()
         call(api.home / "profiles" / name / "tokenscope" / "ledger.sqlite3", 20 + i, "s" + name, NOW - 50 + i, NOW - 49 + i, 1000)
-    api._cache.clear()
+    api.cache_clear()
     assert [c["profile"] for c in api.get_context()["chats"]] == ["default", "c", "b"]
 
 
@@ -222,7 +222,7 @@ def test_context_rec_is_never_served_from_the_recommendation_cache(api):
 
 
 def test_context_route_is_not_cached(api):
-    assert api.get_context()["chats"][0]["age_s"] is not None and "context" not in {k[0] for k in api._cache}
+    assert api.get_context()["chats"][0]["age_s"] is not None and "context" not in {k[0] for k in api._routes().keys()}
 
 
 def test_breakdowns_total_100_with_other_row(api):

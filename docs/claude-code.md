@@ -42,9 +42,11 @@ group where it differed, the last line held the maximum). TokenScope keeps the f
 `output_tokens`. Lines with neither id are skipped (`no_response_id`). The same response appearing in two files counts
 once per run. The same response in two files is merged first (first timestamp, largest `output_tokens`, missing input parts filled
 from later lines). A file modified in the last 120 s may still be streaming: its newest response is left out
-(`skipped.in_progress`) and picked up by the next run. Limit: a single content block that takes longer than 120 s to
-generate (a long thinking block, a large Write) can still be stored with a partial `output_tokens`, and a stored row is
-not updated by later runs. `--since` is judged
+(`skipped.in_progress`) and picked up by the next run. A single content block that takes longer than 120 s to
+generate (a long thinking block, a large Write) can still be stored with a partial `output_tokens`; since v0.8.2 a later
+run completes that row in place (`upgraded` in the JSON output): `output_tokens` is raised to the larger value and input
+parts that were unknown are filled. Nothing is ever lowered and no second row is added, so ingest stays idempotent and
+an older copy of a transcript cannot undo a later run. `--since` is judged
 on a response's first line.
 
 ## Time, subagents

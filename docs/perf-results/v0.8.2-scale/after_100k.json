@@ -1,0 +1,1167 @@
+{
+ "env": {
+  "python": "3.13.14",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "machine": "AMD64",
+  "cpus": 24,
+  "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD"
+ },
+ "home": "demo650",
+ "repo": ".",
+ "started": "2026-12-14T21:24:55",
+ "samples": 5,
+ "page": {
+  "cold": {
+   "total_median_s": 2.356167699999787,
+   "total_p95_s": 2.6224247999998624,
+   "total_min_s": 2.305168799999592,
+   "total_max_s": 2.6224247999998624,
+   "total_stdev_s": 0.14845778486753336,
+   "routes_median_s": {
+    "recommendations": 2.3123226999996405,
+    "context": 0.09580450000066776,
+    "overview": 0.18867580000005546,
+    "tools": 2.2316148999998404,
+    "waste": 2.2323302999993757,
+    "windows": 0.12316459999965446,
+    "optimise": 2.3507265000007465
+   },
+   "sqlite_connects": 45,
+   "sql_statements": 1173,
+   "loads": {
+    "load_requests": 5,
+    "load_sessions": 5,
+    "load_tool_results": 1,
+    "load_latency_rows": 1,
+    "ledger_start": 1
+   },
+   "loaded_rows": {
+    "load_requests": 10386,
+    "load_sessions": 13000,
+    "load_tool_results": 1379,
+    "load_latency_rows": 1070
+   },
+   "status": {
+    "context": "idle",
+    "windows": "ok",
+    "overview": "ok",
+    "tools": "ok",
+    "waste": "ok",
+    "recommendations": "ok",
+    "optimise": "ok"
+   },
+   "bytes": {
+    "recommendations": 1404,
+    "context": 762,
+    "overview": 675,
+    "tools": 2053,
+    "waste": 1044,
+    "windows": 653,
+    "optimise": 4079
+   }
+  },
+  "warm": {
+   "total_median_s": 0.06582209999942279,
+   "total_p95_s": 0.0675639000000956,
+   "total_min_s": 0.061448899999959394,
+   "total_max_s": 0.0675639000000956,
+   "total_stdev_s": 0.0024950206007144566,
+   "routes_median_s": {
+    "recommendations": 0.06274320000011357,
+    "context": 0.0640254999998433,
+    "overview": 3.80000001314329e-05,
+    "tools": 3.060000017285347e-05,
+    "waste": 2.029999996011611e-05,
+    "windows": 2.2199999875738285e-05,
+    "optimise": 2.879999919969123e-05
+   },
+   "sqlite_connects": 6,
+   "sql_statements": 12,
+   "loads": {},
+   "loaded_rows": {},
+   "status": {
+    "overview": "ok",
+    "tools": "ok",
+    "waste": "ok",
+    "windows": "ok",
+    "optimise": "ok",
+    "context": "idle",
+    "recommendations": "ok"
+   },
+   "bytes": {
+    "recommendations": 1404,
+    "context": 762,
+    "overview": 675,
+    "tools": 2053,
+    "waste": 1044,
+    "windows": 653,
+    "optimise": 4079
+   }
+  },
+  "stale": {
+   "total_median_s": 2.4961973000008584,
+   "total_p95_s": 2.7050971999997273,
+   "total_min_s": 2.2573639000002004,
+   "total_max_s": 2.7050971999997273,
+   "total_stdev_s": 0.17552113904672056,
+   "routes_median_s": {
+    "recommendations": 2.4954035000009753,
+    "context": 0.08524190000025555,
+    "overview": 0.18200470000010682,
+    "tools": 2.3640307999994548,
+    "waste": 2.365193600000566,
+    "windows": 0.12629940000078932,
+    "optimise": 2.482301100000768
+   },
+   "sqlite_connects": 45,
+   "sql_statements": 1173,
+   "loads": {
+    "load_requests": 5,
+    "load_sessions": 5,
+    "load_tool_results": 1,
+    "load_latency_rows": 1,
+    "ledger_start": 1
+   },
+   "loaded_rows": {
+    "load_requests": 10386,
+    "load_sessions": 13000,
+    "load_tool_results": 1379,
+    "load_latency_rows": 1070
+   },
+   "status": {
+    "context": "idle",
+    "windows": "ok",
+    "overview": "ok",
+    "tools": "ok",
+    "waste": "ok",
+    "recommendations": "ok",
+    "optimise": "ok"
+   },
+   "bytes": {
+    "recommendations": 1404,
+    "context": 762,
+    "overview": 675,
+    "tools": 2053,
+    "waste": 1044,
+    "windows": 653,
+    "optimise": 4079
+   }
+  },
+  "staggered": {
+   "total_median_s": 2.487894599998981,
+   "total_p95_s": 2.989449099999547,
+   "total_min_s": 2.3979450999995606,
+   "total_max_s": 2.989449099999547,
+   "total_stdev_s": 0.24457685905763482,
+   "routes_median_s": {
+    "recommendations": 2.4873472999988735,
+    "context": 0.06588569999985339,
+    "overview": 0.0919634000001679,
+    "tools": 1.9129926999994495,
+    "waste": 1.7627450999989378,
+    "windows": 0.00946979999935138,
+    "optimise": 1.5744959999992716
+   },
+   "sqlite_connects": 45,
+   "sql_statements": 1173,
+   "loads": {
+    "load_requests": 5,
+    "load_sessions": 5,
+    "load_tool_results": 1,
+    "load_latency_rows": 1,
+    "ledger_start": 1
+   },
+   "loaded_rows": {
+    "load_requests": 10386,
+    "load_sessions": 13000,
+    "load_tool_results": 1379,
+    "load_latency_rows": 1070
+   },
+   "status": {
+    "context": "idle",
+    "overview": "ok",
+    "windows": "ok",
+    "tools": "ok",
+    "waste": "ok",
+    "optimise": "ok",
+    "recommendations": "ok"
+   },
+   "bytes": {
+    "recommendations": 1404,
+    "context": 762,
+    "overview": 675,
+    "tools": 2053,
+    "waste": 1044,
+    "windows": 653,
+    "optimise": 4079
+   }
+  },
+  "rss_end_mb_median": 111.41796875,
+  "peak_rss_mb_median": 175.6875,
+  "cache_entries": {
+   "routes.entries": 6,
+   "routes.weight": 0,
+   "routes.in_flight": 0,
+   "routes.evictions": 0,
+   "routes.expired": 0,
+   "scans.entries": 6,
+   "scans.weight": 221459,
+   "scans.in_flight": 0,
+   "scans.evictions": 0,
+   "scans.expired": 0,
+   "active_routes": 0
+  }
+ },
+ "raw": [
+  {
+   "cold": {
+    "total_s": 2.6224247999998624,
+    "route_s": {
+     "context": 0.09067479999976058,
+     "windows": 0.11326980000012554,
+     "overview": 0.1730026999994152,
+     "tools": 2.4951137999996718,
+     "waste": 2.496182700000645,
+     "recommendations": 2.5755917000005866,
+     "optimise": 2.6169514000011986
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "warm": {
+    "total_s": 0.0675639000000956,
+    "route_s": {
+     "overview": 3.879999894706998e-05,
+     "tools": 3.730000025825575e-05,
+     "waste": 2.029999996011611e-05,
+     "optimise": 3.590000051190145e-05,
+     "windows": 1.8599999748403206e-05,
+     "recommendations": 0.06624439999905007,
+     "context": 0.06666120000045339
+    },
+    "status": {
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "optimise": "ok",
+     "windows": "ok",
+     "recommendations": "ok",
+     "context": "idle"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 6,
+    "sql_statements": 12,
+    "loads": {},
+    "loaded_rows": {}
+   },
+   "stale": {
+    "total_s": 2.5904551000003266,
+    "route_s": {
+     "context": 0.08544129999972938,
+     "windows": 0.12629940000078932,
+     "overview": 0.18200470000010682,
+     "tools": 2.4519541999998182,
+     "waste": 2.453196200000093,
+     "recommendations": 2.5623925999989297,
+     "optimise": 2.587518199999977
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "staggered": {
+    "total_s": 2.487894599998981,
+    "route_s": {
+     "context": 0.06101149999994959,
+     "overview": 0.07997199999954319,
+     "windows": 0.00946979999935138,
+     "tools": 1.9129926999994495,
+     "waste": 1.7627450999989378,
+     "optimise": 1.5744959999992716,
+     "recommendations": 2.4873472999988735
+    },
+    "status": {
+     "context": "idle",
+     "overview": "ok",
+     "windows": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "optimise": "ok",
+     "recommendations": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "rss_mb": 105.56640625,
+   "peak_rss_mb": 171.3046875,
+   "cache_entries": {
+    "routes.entries": 6,
+    "routes.weight": 0,
+    "routes.in_flight": 0,
+    "routes.evictions": 0,
+    "routes.expired": 0,
+    "scans.entries": 6,
+    "scans.weight": 221459,
+    "scans.in_flight": 0,
+    "scans.evictions": 0,
+    "scans.expired": 0,
+    "active_routes": 0
+   }
+  },
+  {
+   "cold": {
+    "total_s": 2.356167699999787,
+    "route_s": {
+     "context": 0.09580450000066776,
+     "windows": 0.1331363000008423,
+     "overview": 0.18867580000005546,
+     "tools": 2.2316148999998404,
+     "waste": 2.2323302999993757,
+     "recommendations": 2.3123226999996405,
+     "optimise": 2.3507265000007465
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "warm": {
+    "total_s": 0.061448899999959394,
+    "route_s": {
+     "overview": 3.80000001314329e-05,
+     "tools": 3.319999996165279e-05,
+     "waste": 2.1100000594742596e-05,
+     "windows": 2.429999949526973e-05,
+     "optimise": 2.6899999284069054e-05,
+     "recommendations": 0.06027829999948153,
+     "context": 0.060613899999225396
+    },
+    "status": {
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "windows": "ok",
+     "optimise": "ok",
+     "recommendations": "ok",
+     "context": "idle"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 6,
+    "sql_statements": 12,
+    "loads": {},
+    "loaded_rows": {}
+   },
+   "stale": {
+    "total_s": 2.37672399999974,
+    "route_s": {
+     "context": 0.07928079999874171,
+     "windows": 0.12464059999911115,
+     "overview": 0.1731526000003214,
+     "tools": 2.2492153000002872,
+     "waste": 2.250610900000538,
+     "optimise": 2.3644895999987057,
+     "recommendations": 2.3761266999990767
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "optimise": "ok",
+     "recommendations": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "staggered": {
+    "total_s": 2.591253199998391,
+    "route_s": {
+     "context": 0.06651360000068962,
+     "overview": 0.0919634000001679,
+     "windows": 0.010966699999698903,
+     "tools": 2.006471500000771,
+     "waste": 1.8567263999993884,
+     "recommendations": 2.5519549999989977,
+     "optimise": 1.6869168000011996
+    },
+    "status": {
+     "context": "idle",
+     "overview": "ok",
+     "windows": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "rss_mb": 111.41796875,
+   "peak_rss_mb": 175.1796875,
+   "cache_entries": {
+    "routes.entries": 6,
+    "routes.weight": 0,
+    "routes.in_flight": 0,
+    "routes.evictions": 0,
+    "routes.expired": 0,
+    "scans.entries": 6,
+    "scans.weight": 221459,
+    "scans.in_flight": 0,
+    "scans.evictions": 0,
+    "scans.expired": 0,
+    "active_routes": 0
+   }
+  },
+  {
+   "cold": {
+    "total_s": 2.327216600000611,
+    "route_s": {
+     "context": 0.09667289999924833,
+     "windows": 0.14887160000034783,
+     "overview": 0.20286920000035025,
+     "tools": 2.203241799999887,
+     "waste": 2.2045765000002575,
+     "recommendations": 2.2850557000001572,
+     "optimise": 2.322271600000022
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "warm": {
+    "total_s": 0.06582209999942279,
+    "route_s": {
+     "overview": 2.9499999072868377e-05,
+     "tools": 2.750000021478627e-05,
+     "waste": 1.3900000340072438e-05,
+     "optimise": 2.879999919969123e-05,
+     "windows": 2.2199999875738285e-05,
+     "recommendations": 0.0625741999992897,
+     "context": 0.06494860000020708
+    },
+    "status": {
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "optimise": "ok",
+     "windows": "ok",
+     "recommendations": "ok",
+     "context": "idle"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 6,
+    "sql_statements": 12,
+    "loads": {},
+    "loaded_rows": {}
+   },
+   "stale": {
+    "total_s": 2.4961973000008584,
+    "route_s": {
+     "context": 0.08524190000025555,
+     "windows": 0.15611590000116848,
+     "overview": 0.21914570000080857,
+     "tools": 2.3640307999994548,
+     "waste": 2.365193600000566,
+     "optimise": 2.482301100000768,
+     "recommendations": 2.4954035000009753
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "optimise": "ok",
+     "recommendations": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "staggered": {
+    "total_s": 2.4067622999991727,
+    "route_s": {
+     "context": 0.06575139999949897,
+     "overview": 0.08877090000169119,
+     "windows": 0.01043030000073486,
+     "tools": 1.8370297999990726,
+     "waste": 1.6875326999997924,
+     "recommendations": 2.382323900001211,
+     "optimise": 1.5026011999998445
+    },
+    "status": {
+     "context": "idle",
+     "overview": "ok",
+     "windows": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "rss_mb": 114.375,
+   "peak_rss_mb": 179.19921875,
+   "cache_entries": {
+    "routes.entries": 6,
+    "routes.weight": 0,
+    "routes.in_flight": 0,
+    "routes.evictions": 0,
+    "routes.expired": 0,
+    "scans.entries": 6,
+    "scans.weight": 221459,
+    "scans.in_flight": 0,
+    "scans.evictions": 0,
+    "scans.expired": 0,
+    "active_routes": 0
+   }
+  },
+  {
+   "cold": {
+    "total_s": 2.305168799999592,
+    "route_s": {
+     "context": 0.0890045000014652,
+     "windows": 0.11023130000103265,
+     "overview": 0.15822420000040438,
+     "tools": 2.1933840999990935,
+     "waste": 2.194557499999064,
+     "recommendations": 2.267706199998429,
+     "optimise": 2.3002329999999347
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "warm": {
+    "total_s": 0.0649182999986806,
+    "route_s": {
+     "overview": 3.110000034212135e-05,
+     "tools": 3.060000017285347e-05,
+     "waste": 2.049999966402538e-05,
+     "windows": 2.6499999876250513e-05,
+     "optimise": 1.990000055229757e-05,
+     "recommendations": 0.06274320000011357,
+     "context": 0.0640254999998433
+    },
+    "status": {
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "windows": "ok",
+     "optimise": "ok",
+     "recommendations": "ok",
+     "context": "idle"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 6,
+    "sql_statements": 12,
+    "loads": {},
+    "loaded_rows": {}
+   },
+   "stale": {
+    "total_s": 2.2573639000002004,
+    "route_s": {
+     "context": 0.07946389999960957,
+     "windows": 0.12026150000019697,
+     "overview": 0.1679906999997911,
+     "tools": 2.14635780000026,
+     "waste": 2.1471376000008604,
+     "recommendations": 2.238983699999153,
+     "optimise": 2.254650599999877
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "staggered": {
+    "total_s": 2.3979450999995606,
+    "route_s": {
+     "context": 0.06588569999985339,
+     "overview": 0.09275479999996605,
+     "windows": 0.008791299998847535,
+     "tools": 1.8225636999995913,
+     "waste": 1.673251700000037,
+     "optimise": 1.4841541000005236,
+     "recommendations": 2.397445800001151
+    },
+    "status": {
+     "context": "idle",
+     "overview": "ok",
+     "windows": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "optimise": "ok",
+     "recommendations": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "rss_mb": 111.18359375,
+   "peak_rss_mb": 175.6875,
+   "cache_entries": {
+    "routes.entries": 6,
+    "routes.weight": 0,
+    "routes.in_flight": 0,
+    "routes.evictions": 0,
+    "routes.expired": 0,
+    "scans.entries": 6,
+    "scans.weight": 221459,
+    "scans.in_flight": 0,
+    "scans.evictions": 0,
+    "scans.expired": 0,
+    "active_routes": 0
+   }
+  },
+  {
+   "cold": {
+    "total_s": 2.570466499999384,
+    "route_s": {
+     "context": 0.0994444999996631,
+     "windows": 0.12316459999965446,
+     "overview": 0.2094560999994428,
+     "tools": 2.442468799999915,
+     "waste": 2.4434139000004507,
+     "recommendations": 2.5270127999992837,
+     "optimise": 2.5633723999999347
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "warm": {
+    "total_s": 0.06745059999957448,
+    "route_s": {
+     "overview": 3.929999911633786e-05,
+     "tools": 2.6300000172341242e-05,
+     "waste": 1.4399998690350913e-05,
+     "windows": 1.5999999959603883e-05,
+     "optimise": 3.189999915775843e-05,
+     "context": 0.0633094999993773,
+     "recommendations": 0.06693799999993644
+    },
+    "status": {
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "windows": "ok",
+     "optimise": "ok",
+     "context": "idle",
+     "recommendations": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 6,
+    "sql_statements": 12,
+    "loads": {},
+    "loaded_rows": {}
+   },
+   "stale": {
+    "total_s": 2.7050971999997273,
+    "route_s": {
+     "context": 0.08537150000120164,
+     "windows": 0.1563850000002276,
+     "overview": 0.21584509999956936,
+     "tools": 2.569508100001258,
+     "waste": 2.5705836999986786,
+     "recommendations": 2.6708507999992435,
+     "optimise": 2.70225389999905
+    },
+    "status": {
+     "context": "idle",
+     "windows": "ok",
+     "overview": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "recommendations": "ok",
+     "optimise": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "staggered": {
+    "total_s": 2.989449099999547,
+    "route_s": {
+     "context": 0.0659178999994765,
+     "overview": 0.09791850000146951,
+     "windows": 0.00884079999923415,
+     "tools": 2.4145722999983263,
+     "waste": 2.265434400000231,
+     "optimise": 2.0741383000004134,
+     "recommendations": 2.98893759999919
+    },
+    "status": {
+     "context": "idle",
+     "overview": "ok",
+     "windows": "ok",
+     "tools": "ok",
+     "waste": "ok",
+     "optimise": "ok",
+     "recommendations": "ok"
+    },
+    "bytes": {
+     "recommendations": 1404,
+     "context": 762,
+     "overview": 675,
+     "tools": 2053,
+     "waste": 1044,
+     "windows": 653,
+     "optimise": 4079
+    },
+    "sqlite_connects": 45,
+    "sql_statements": 1173,
+    "loads": {
+     "load_requests": 5,
+     "load_sessions": 5,
+     "load_tool_results": 1,
+     "load_latency_rows": 1,
+     "ledger_start": 1
+    },
+    "loaded_rows": {
+     "load_requests": 10386,
+     "load_sessions": 13000,
+     "load_tool_results": 1379,
+     "load_latency_rows": 1070
+    }
+   },
+   "rss_mb": 112.1328125,
+   "peak_rss_mb": 176.8515625,
+   "cache_entries": {
+    "routes.entries": 6,
+    "routes.weight": 0,
+    "routes.in_flight": 0,
+    "routes.evictions": 0,
+    "routes.expired": 0,
+    "scans.entries": 6,
+    "scans.weight": 221459,
+    "scans.in_flight": 0,
+    "scans.evictions": 0,
+    "scans.expired": 0,
+    "active_routes": 0
+   }
+  }
+ ],
+ "tracemalloc": {
+  "cold": {
+   "py_peak_mb": 85.43465614318848,
+   "py_current_mb": 15.600165367126465
+  },
+  "warm": {
+   "py_peak_mb": 15.657426834106445,
+   "py_current_mb": 15.603751182556152
+  },
+  "stale": {
+   "py_peak_mb": 85.77377033233643,
+   "py_current_mb": 15.621582984924316
+  },
+  "staggered": {
+   "py_peak_mb": 85.70725536346436,
+   "py_current_mb": 15.61862850189209
+  },
+  "py_retained_mb": 15.59205150604248,
+  "py_retained_idle_mb": 1.7061471939086914
+ }
+}
