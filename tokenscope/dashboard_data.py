@@ -192,7 +192,8 @@ def optimise(home, only=None, days=7, now=None):
     """The `tokenscope optimise` findings for the dashboard: the engine's own text and numbers, pre-formatted here so the
     page computes nothing. Scope values are names (tool, profile, model), never paths or session ids."""
     from . import optimise as op
-    doc = op.build(home, only, days, now, scope_sessions=True)
+    # Shared outcome and experiment stores have no trusted profile ownership, even for a combined scope.
+    doc = op.build(home, only, days, now, scope_sessions=True, include_shared_evidence=False)
     c = doc['coverage']
     keep = lambda f: dict(  # noqa: E731
         priority=f['priority'], id=f['id'], rule=f['rule'], status=f['status'], evidence_level=f['evidence_level'],

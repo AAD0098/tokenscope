@@ -624,6 +624,20 @@ def test_experiment_deleted_mid_run_is_skipped(tmp_path, monkeypatch):
     assert [n for n, _ in op._experiments(tmp_path)] == ['ok']
 
 
+def test_incomplete_experiments_count_toward_total_read_limit(tmp_path, monkeypatch):
+    from tokenscope import compressexp
+    d = compressexp.exp_dir(tmp_path)
+    d.mkdir(parents=True)
+    for i in range(op.MAX_EXPERIMENT_READS + 3):
+        path = d / f'e{i}.json'
+        path.write_text('{}')
+        os.utime(path, (NOW - 1000 + i,) * 2)
+    monkeypatch.setattr(compressexp, 'report', lambda *args, **kwargs: dict(status='incomplete'))
+    assert [name for name, _ in op._experiments(tmp_path)] == [
+        f'e{i}' for i in range(op.MAX_EXPERIMENT_READS + 2, 2, -1)
+    ]
+
+
 def test_r04_rebuild_after_a_zero_input_call_is_not_a_large_append():
     rows = []
     for i in range(12):

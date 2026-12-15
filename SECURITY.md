@@ -33,6 +33,7 @@ TokenScope's promises, so you know what counts as a vulnerability:
 - It **never executes** code from the repositories it reads: no `git` subprocess and no shell. The only processes it starts are the commands you pass to `outcome run`, `eval run` and `compress-experiment run`, which run with your environment minus `HERMES_YOLO_MODE` (a suite cannot set it either) and may spend model quota.
 - It **never reads credentials**: no `.env`, `auth.json`, keychain or vendor login. Outside its own folders it reads, read-only, Hermes' `state.db` and session files, and Claude Code transcripts (`~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects`) only when you ask for the `claude-code` source.
 - The dashboard routes are read-only and go through Hermes' own dashboard authentication. They report the host's active profile only (its ledger, `state.db` metadata and cached reports); `?all=1` does not widen that. A combined report across profiles is a separate `scope=combined` request that works only for profiles the host lists in `TOKENSCOPE_COMBINED_PROFILES`.
+- The dashboard and Desktop exclude shared outcomes and compression experiments from `/optimise` because those stores lack verified profile ownership. The local CLI can still use this evidence.
 - It writes files only in these places:
   - `<hermes home>/tokenscope/` and `<profile>/tokenscope/` (ledgers, settings, alert state);
   - `.hermes-handoff/` in the chat's working folder, plus one line adding that folder to the clone's local `.git/info/exclude` (never a tracked file) so handoffs are not committed;
