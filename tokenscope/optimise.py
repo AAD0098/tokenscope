@@ -118,7 +118,7 @@ def _source_of(profile_name):
 class Snapshot:
     """Everything the rules read, loaded once for one bounded window. Rows are the ledger's successful calls."""
 
-    def __init__(self, home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None):
+    def __init__(self, home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None, scope_sessions=False):
         self.home, self.days, self.source = Path(home), _bound_days(days), source
         days = self.days
         self.now = now or time.time()
@@ -130,7 +130,7 @@ class Snapshot:
         base_since = self.since - (anomalies.BASELINE_DAYS + 2) * 86400
         self.all_rows = [_sane(r) for r in sources.load_requests(self.home, self.only, base_since)]  # anomalies need the baseline days
         self.rows = [r for r in self.all_rows if r['started_at'] >= self.since]
-        self.meta = sources.load_sessions(self.home)
+        self.meta = sources.load_sessions(self.home, self.only if scope_sessions and source != 'claude-code' else None)
         self.results = list(sources.load_tool_results(self.home, self.only, self.since)) if source in ('hermes', 'all') else []
         self.hermes_results = len(self.results)
         if source in ('claude-code', 'all') and (not self.only or profile.CLAUDE_AGENT in self.only):
@@ -1806,8 +1806,8 @@ def valid_project(name):
     return isinstance(name, str) and 0 < len(name) <= 64 and not re.search(r'[\\/]', name) and not _CTRL.search(name)
 
 
-def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None, rules=None, snap=None, project=None):
-    s = snap or Snapshot(home, only, days, now, source, claude_dir, multipliers)
+def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None, rules=None, snap=None, project=None, scope_sessions=False):
+    s = snap or Snapshot(home, only, days, now, source, claude_dir, multipliers, scope_sessions)
     fs, errors, proj, full = [], [], None, s
     if project is not None:
         if not valid_project(project):

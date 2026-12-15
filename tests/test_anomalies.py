@@ -179,7 +179,7 @@ def api(tmp_path, monkeypatch):
 
 def test_dashboard_route(api):
     r = api.get_anomalies()
-    assert r['status'] == 'ok' and r['scope'] == {'mode': 'all', 'profile': None} and r['summary']['days_flagged'] == 1
+    assert r['status'] == 'ok' and r['scope']['mode'] == 'profile' and r['scope']['profile'] == 'default' and r['summary']['days_flagged'] == 1
     assert api.get_anomalies(days=3)['window']['days'] == 3 and api.get_anomalies(profile='nope')['status'] == 'error'
 
 

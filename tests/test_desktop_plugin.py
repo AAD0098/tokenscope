@@ -83,3 +83,14 @@ def test_every_server_string_goes_through_safe():
     for bad in (r", first\.title\)", r"(?<!safe\()first\.action\)", r", r\.title\)", r"(?<!safe\()\br\.action\)", r"h\(\"p\", null, d\.\w*note\)",
                 r"\}, c\.profile\)", r"\+ c\.profile \+", r"\+ p\.profile \+", r"\}, r\[nameKey\]\)", r"\}, name\)", r"\}, n\)"):
         assert not re.search(bad, SRC), bad
+
+
+@pytest.mark.parametrize("path", ["desktop/plugin.js", "dashboard/dist/index.js"])
+def test_pages_stay_in_the_active_profile_unless_the_user_picks_combined(path):
+    """Both pages describe "this profile's" usage: neither may send all=1 or a profile name; combining is a toggle that
+    only appears when the server says the host allows it, and switching scope drops the previous scope's report."""
+    src = (REPO / path).read_text(encoding="utf-8")
+    code = re.sub(r"//[^\n]*", "", src)
+    assert "all=1" not in code and "profile=" not in code
+    assert src.count('"scope=combined"') == 1 and "combined_available" in src and "Profiles to include" in src
+    assert "p.scope === scope ? p.data : null" in src

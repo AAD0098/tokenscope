@@ -27,12 +27,22 @@ def api(tmp_path, monkeypatch):
     return mod
 
 
-def test_overview(api):
-    r = api.get_overview()
+@pytest.fixture
+def combined(api, monkeypatch):
+    """The host authorizes every profile for a combined report (a separate, explicit choice)."""
+    monkeypatch.setenv(api.COMBINED_ENV, "*")
+    api.cache_clear()
+    return api
+
+
+def test_overview(combined):
+    api = combined
+    r = api.get_overview(scope="combined")
     assert r["status"] == "ok" and r["label"] == "proxy, not billing"
     assert r["today"]["calls"] == 4 and r["week"]["calls"] == 4
     assert {"weighted", "change_pct", "by_model", "by_profile", "by_project"} <= set(r["today"])
     assert api.get_overview(profile="coder")["today"]["calls"] == 2
+    assert api.get_overview()["today"]["calls"] == 2  # default: this profile only
     projects = r["today"]["by_project"]  # same [name, percent] shape as by_model / by_profile
     assert projects and all(isinstance(n, str) and isinstance(v, int) and 0 <= v <= 100 for n, v in projects)
 
@@ -51,9 +61,10 @@ def test_waste(api):
     assert all({"what", "tokens", "fix"} <= set(f) for f in r["findings"])
 
 
-def test_context_per_profile_main_first_and_sid8_only(api):
+def test_context_per_profile_main_first_and_sid8_only(combined):
+    api = combined
     call(api.home / "profiles" / "coder" / "tokenscope" / "ledger.sqlite3", 30, "kid", NOW - 5, NOW - 4, 130_000)  # newest call overall
-    r = api.get_context()
+    r = api.get_context(scope="combined")
     assert r["status"] == "ok" and r["profile"] == "default" and r["context_tokens"] == 50_000  # hub chat leads, not the newer coder call
     assert [c["profile"] for c in r["chats"]] == ["default", "coder"] and r["chats"][0]["main"] and not r["chats"][1]["main"]
     assert r["chats"][1]["status"] == "handoff soon" and r["chats"][1]["pct"] == 81
@@ -65,20 +76,36 @@ def test_context_per_profile_main_first_and_sid8_only(api):
     assert [c["profile"] for c in api.get_context(profile="coder")["chats"]] == ["coder"]
 
 
-def test_context_top_three_by_recency(api):
+def test_context_top_three_by_recency(combined):
+    api = combined
     for i, name in enumerate(("a", "b", "c")):
         (api.home / "profiles" / name).mkdir()
         call(api.home / "profiles" / name / "tokenscope" / "ledger.sqlite3", 20 + i, "s" + name, NOW - 50 + i, NOW - 49 + i, 1000)
     api.cache_clear()
-    assert [c["profile"] for c in api.get_context()["chats"]] == ["default", "c", "b"]
+    assert [c["profile"] for c in api.get_context(scope="combined")["chats"]] == ["default", "c", "b"]
 
 
-def test_scope_all_wins_and_is_reported(api):
-    assert api.get_overview()["scope"] == {"mode": "all", "profile": None}
-    assert api.get_overview(profile="coder")["scope"] == {"mode": "profile", "profile": "coder"}
-    r = api.get_overview(profile="coder", all_profiles=True)  # a host-appended ?profile= must not narrow an explicit all=1
-    assert r["scope"] == {"mode": "all", "profile": None} and r["today"]["calls"] == 4
-    assert api.get_overview(profile="not-a-profile", all_profiles=True)["status"] == "ok"
+def test_default_scope_is_the_active_profile_and_all_1_cannot_widen_it(api):
+    ok = {"mode": "profile", "profile": "default", "combined_available": False}
+    assert api.get_overview()["scope"] == ok
+    r = api.get_overview(all_profiles=True)  # legacy all=1: accepted, ignored
+    assert r["scope"] == ok and r["today"]["calls"] == 2
+    assert api.get_overview(profile="default", all_profiles=True)["scope"] == ok
+    assert api.get_overview(profile="coder", all_profiles=True) == {"status": "error", "issues": ["unknown profile"]}  # not authorized
+    assert api.get_overview(profile="not-a-profile", all_profiles=True)["status"] == "error"
+
+
+def test_combined_needs_host_authorization_and_is_explicit(api, monkeypatch):
+    assert api.get_overview(scope="combined") == {"status": "error", "issues": ["combined scope is not authorized by the host"]}
+    monkeypatch.setenv(api.COMBINED_ENV, "nope-not-a-profile")  # a name that is not a profile grants nothing
+    assert api.get_overview(scope="combined")["status"] == "error"
+    monkeypatch.setenv(api.COMBINED_ENV, "coder")
+    r = api.get_overview(scope="combined")
+    assert r["scope"] == {"mode": "combined", "profile": None, "profiles": ["default", "coder"], "combined_available": True}
+    assert r["today"]["calls"] == 4
+    assert api.get_overview()["scope"]["mode"] == "profile" and api.get_overview()["today"]["calls"] == 2  # default stays scoped
+    assert api.get_overview(scope="combined", profile="default")["scope"]["mode"] == "profile"  # a named profile wins over combined
+    assert api.get_overview(scope="bogus")["issues"] == ["unknown scope"]
 
 
 def test_unknown_profile_does_not_list_names(api):
@@ -108,11 +135,14 @@ def test_duplicate_profile_param_and_all_param_over_http(api):
         asyncio.run(app(scope, receive, send))
         return out["status"], json.loads(out["body"])
 
-    assert get("profile=coder&profile=nope")[1]["status"] == "error"
-    assert get("profile=nope&profile=coder")[1]["scope"]["profile"] == "coder"
+    assert get("profile=default&profile=nope")[1]["status"] == "error"
+    assert get("profile=nope&profile=default")[1]["scope"]["profile"] == "default"
     code, body = get("profile=nope&profile=nope2&all=1")
-    assert code == 200 and body["scope"]["mode"] == "all"
-    assert get("profile=coder&all=0")[1]["scope"]["mode"] == "profile"
+    assert code == 200 and body["status"] == "error"  # all=1 never rescues an unusable profile
+    assert get("profile=coder&all=1")[1]["issues"] == ["unknown profile"]  # nor reaches another profile
+    code, body = get("all=1")
+    assert code == 200 and body["scope"]["mode"] == "profile" and body["scope"]["profile"] == "default" and body["today"]["calls"] == 2
+    assert get("scope=combined&all=1")[1]["issues"] == ["combined scope is not authorized by the host"]
 
 
 def test_profile_dirs_failure_is_status_error_not_500(api, monkeypatch):
@@ -122,7 +152,7 @@ def test_profile_dirs_failure_is_status_error_not_500(api, monkeypatch):
         raise OSError("disk gone: C:/secret/path")
 
     monkeypatch.setattr(sources, "profile_dirs", boom)
-    for r in (api.get_overview(profile="coder"), api.get_context(), api.get_recommendations(all_profiles=True)):
+    for r in (api.get_overview(profile="coder"), api.get_context(), api.get_recommendations(all_profiles=True)):  # noqa: E501
         assert r["status"] == "error" and r["issues"][0].endswith("raised OSError") and "secret" not in json.dumps(r)
 
 

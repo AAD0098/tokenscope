@@ -23,14 +23,15 @@ def api(tmp_path, monkeypatch):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.home = home
+    monkeypatch.setenv(mod.COMBINED_ENV, "*")  # these tests also exercise authorized profiles and the combined set
     yield mod
     mod.cache_clear()
 
 
 def test_route_cache_and_flights_stay_bounded_across_arbitrary_ranges(api):
     for days in range(1, 91):
-        for prof in (None, "coder", "default"):
-            assert api.get_trend(profile=prof, days=days)["status"] == "ok"
+        for prof in (None, "coder", "default", "combined"):
+            assert (api.get_trend(scope="combined", days=days) if prof == "combined" else api.get_trend(profile=prof, days=days))["status"] == "ok"
     s = api.cache_stats()
     assert s["routes"]["entries"] <= api.ROUTE_CACHE_MAX and s["routes"]["in_flight"] == 0
     assert s["routes"]["evictions"] > 0
@@ -65,10 +66,11 @@ def test_concurrent_identical_requests_compute_once(api, monkeypatch):
 
 
 def test_profile_and_range_are_isolated(api):
-    a, c = api.get_overview(), api.get_overview(profile="coder")
-    assert a["scope"] == {"mode": "all", "profile": None} and c["scope"] == {"mode": "profile", "profile": "coder"}
+    a, c = api.get_overview(scope="combined"), api.get_overview(profile="coder")
+    assert a["scope"]["mode"] == "combined" and c["scope"] == {"mode": "profile", "profile": "coder", "combined_available": True}
     assert a["week"]["calls"] != c["week"]["calls"]
-    assert api.get_overview()["scope"]["mode"] == "all"  # cached all-profiles payload, not the coder one
+    assert api.get_overview(scope="combined")["scope"]["mode"] == "combined"  # cached combined payload, not the coder one
+    assert api.get_overview()["scope"]["profile"] == "default"  # the default is neither of them
     assert api.get_tools(days=1)["days"] == 1 and api.get_tools(days=7)["days"] == 7
 
 

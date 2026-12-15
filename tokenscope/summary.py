@@ -40,7 +40,7 @@ def calendar_bounds(days, now):
     return day.timestamp(), (day - datetime.timedelta(days=7 if days > 1 else 1)).timestamp()
 
 
-def build(home, only=None, days=1, now=None, home_dir=None, calendar=False, multipliers=None, light=False):
+def build(home, only=None, days=1, now=None, home_dir=None, calendar=False, multipliers=None, light=False, scope_sessions=False):
     now = now or time.time()
     cfg = load_config(home)
     mult = {**(cfg.get('multipliers') or {}), **(multipliers or {})}  # explicit multipliers win over limits.json
@@ -52,7 +52,7 @@ def build(home, only=None, days=1, now=None, home_dir=None, calendar=False, mult
     rows = load_requests(home, only, since=pstart)
     cur = [r for r in rows if r['started_at'] > start]
     prev = [r for r in rows if pstart <= r['started_at'] <= pend and r['started_at'] <= start]
-    meta = load_sessions(home)
+    meta = load_sessions(home, only if scope_sessions else None)  # scope_sessions: session metadata stays inside `only`
     results = [] if light else load_tool_results(home, only, since=start)  # light: the caller wants no tools/waste
     by = _weigh(cur, meta, mult)
     proj = projects_report(cur, meta, home_dir=home_dir, top=4, multipliers=mult)  # one extra row only tells us the list was cut

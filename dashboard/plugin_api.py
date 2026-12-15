@@ -1,7 +1,8 @@
 """TokenScope dashboard backend, mounted by Hermes at /api/plugins/tokenscope/.
 
 Read-only routes: GET /summary, plus the v2 routes /overview /tools /waste /context /windows
-/recommendations /models /sessions /trend /anomalies (docs/dashboard-v2-api.md; ?all=1 wins over ?profile=). The host's auth middleware guards every
+/recommendations /models /sessions /trend /anomalies (docs/dashboard-v2-api.md). They report the host's active profile only;
+?all=1 is ignored, and ?scope=combined works only for profiles the host authorizes. The host's auth middleware guards every
 /api/plugins/* path; nothing here is public. The ledger is always
 ``<profile home>/tokenscope/ledger.sqlite3`` -- no id, path or query parameter
 from the request ever reaches the filesystem or the database.
@@ -17,6 +18,7 @@ The response ``status`` tells the page what it may claim:
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 import threading
 from pathlib import Path
@@ -224,10 +226,10 @@ def get_cachebust():
         return {"status": "error", "issues": [f"cachebust raised {type(exc).__name__}"]}
 
 
-# ---- v2 routes: aggregates over every profile; nothing from the request reaches a path or SQL ----
+# ---- v2 routes: aggregates over the active profile (or a host-authorized combined set); nothing from the request reaches a path or SQL ----
 CACHE_TTL = 30  # seconds; keeps repeated page loads cheap
 # Payloads are aggregates of at most a few KB (4.1 KB measured for /optimise), so an entry bound alone keeps this
-# under ~1 MB; keys are route x profile x clamped days. One computation per key at a time (single flight).
+# under ~1 MB; keys are route x profile set x clamped days (a profile switch can never hit another profile's entry). One computation per key at a time (single flight).
 ROUTE_CACHE_MAX = 256
 _route_cache = None
 _init_guard = threading.Lock()
@@ -315,9 +317,51 @@ def _root():
     return h.parent.parent if h.parent.name == "profiles" else h
 
 
-def _v2(name, profile, all_profiles, days, build, fresh=None):
-    """Scope: ``all=1`` wins over ``profile`` (a host may append its own ?profile=); with neither, all profiles.
-    The scope actually used is returned as ``scope`` and is what the page shows."""
+COMBINED_ENV = "TOKENSCOPE_COMBINED_PROFILES"  # host-set, never from a request: "*" or comma-separated profile names
+
+
+def _active_profile():
+    """The profile this host process serves: its home's folder name under profiles/, else 'default'."""
+    h = get_hermes_home()
+    return h.name if h.parent.name == "profiles" else "default"
+
+
+def _authorized_extra(known, active):
+    """Other profiles the host has authorized for a combined report (``TOKENSCOPE_COMBINED_PROFILES``). Unset or
+    empty: none. Only names that exist are returned, so a typo or a stale entry grants nothing."""
+    raw = os.environ.get(COMBINED_ENV, "").strip()
+    if not raw:
+        return set()
+    names = set(known) if raw == "*" else {t.strip() for t in raw.split(",") if t.strip()} & set(known)
+    return names - {active}
+
+
+def _resolve_scope(sources, root, profile, scope):
+    """-> (only, scope payload) or (None, error text). Default and ``profile=`` stay inside one profile: the active
+    one, or another only if the host authorized it. ``scope=combined`` is a separate explicit choice and needs that
+    same host authorization; naming a profile always wins over it. ``all=1`` is not read here at all."""
+    known = {n for n, _ in sources.profile_dirs(root)}
+    active = _active_profile()
+    extra = _authorized_extra(known, active)
+    avail = bool(extra)
+    if profile:
+        if profile != active and profile not in extra:  # same answer for unknown and unauthorized: no name is confirmed
+            return None, "unknown profile"
+        return [profile], {"mode": "profile", "profile": profile, "combined_available": avail}
+    if scope == "combined":
+        if not avail:
+            return None, "combined scope is not authorized by the host"
+        only = [active, *sorted(extra)]
+        return only, {"mode": "combined", "profile": None, "profiles": only, "combined_available": True}
+    if scope not in (None, "", "profile"):
+        return None, "unknown scope"
+    return [active], {"mode": "profile", "profile": active, "combined_available": avail}
+
+
+def _v2(name, profile, scope, days, build, fresh=None):
+    """Scope: the host's active profile by default; ``profile=`` may name another only if the host authorized it;
+    ``scope=combined`` is an explicit opt-in the host must have authorized. The scope actually used is returned as
+    ``scope`` and is what the page shows."""
     try:
         from tokenscope import dashboard_data, sources
         sources.SCAN_TTL = CACHE_TTL  # routes load the same ledgers/state.db at once: share one scan, never repeat it
@@ -325,20 +369,17 @@ def _v2(name, profile, all_profiles, days, build, fresh=None):
         return {"status": "unavailable", "issues": [f"tokenscope could not be imported by the dashboard process ({type(exc).__name__})"]}
     try:
         root = _root()
-        if all_profiles:
-            profile = None
-        elif profile and profile not in {n for n, _ in sources.profile_dirs(root)}:  # a name only filters; never a path
-            return {"status": "error", "issues": ["unknown profile"]}
+        only, info = _resolve_scope(sources, root, profile, scope)
+        if only is None:
+            return {"status": "error", "issues": [info]}
         days = dashboard_data.clamp_days(days)
-        only = [profile] if profile else None
 
         def compute():
-            return {"status": "ok", "scope": {"mode": "profile" if profile else "all", "profile": profile},
-                    **build(dashboard_data, root, only, days)}
+            return {"status": "ok", "scope": info, **build(dashboard_data, root, only, days)}
         with _busy():
-            # context carries chat age: never cached. Everything else: one computation per route+scope per CACHE_TTL;
+            # context carries chat age: never cached. Everything else: one computation per route+profile set per CACHE_TTL;
             # a failure is shared with concurrent waiters and never cached.
-            out = compute() if name == "context" else _routes().get_or_compute((name, str(root), profile, days), compute)
+            out = compute() if name == "context" else _routes().get_or_compute((name, str(root), tuple(only), days), compute)
             return fresh(dashboard_data, root, only, out) if fresh else out
     except Exception as exc:  # health: allow BLE001 -- class name only
         return {"status": "error", "issues": [f"{name} raised {type(exc).__name__}"]}
@@ -353,61 +394,62 @@ def get_diagnostics():
         return {"status": "error", "issues": [f"diagnostics raised {type(exc).__name__}"]}
 
 
-# `all` is a query parameter name; the Python name avoids shadowing the builtin.
+# `all` is a legacy query parameter name (older pages always sent all=1). It is accepted and has no effect: widening
+# is only ever `scope=combined`, and only where the host authorizes it. The Python name avoids shadowing the builtin.
 AllProfiles = Annotated[bool, Query(alias="all")]
 
 
 @router.get("/overview")
-def get_overview(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7):
-    return _v2("overview", profile, all_profiles, days, lambda d, h, o, n: d.overview(h, o, n))
+def get_overview(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
+    return _v2("overview", profile, scope, days, lambda d, h, o, n: d.overview(h, o, n))
 
 
 @router.get("/tools")
-def get_tools(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7):
-    return _v2("tools", profile, all_profiles, days, lambda d, h, o, n: d.tools(h, o, n))
+def get_tools(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
+    return _v2("tools", profile, scope, days, lambda d, h, o, n: d.tools(h, o, n))
 
 
 @router.get("/waste")
-def get_waste(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7):
-    return _v2("waste", profile, all_profiles, days, lambda d, h, o, n: d.waste(h, o, n))
+def get_waste(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
+    return _v2("waste", profile, scope, days, lambda d, h, o, n: d.waste(h, o, n))
 
 
 @router.get("/models")
-def get_models(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7):
-    return _v2("models", profile, all_profiles, days, lambda d, h, o, n: d.models(h, o, n))
+def get_models(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
+    return _v2("models", profile, scope, days, lambda d, h, o, n: d.models(h, o, n))
 
 
 @router.get("/sessions")
-def get_sessions(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7):
-    return _v2("sessions", profile, all_profiles, days, lambda d, h, o, n: d.sessions(h, o, n))
+def get_sessions(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
+    return _v2("sessions", profile, scope, days, lambda d, h, o, n: d.sessions(h, o, n))
 
 
 @router.get("/trend")
-def get_trend(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 14):
-    return _v2("trend", profile, all_profiles, days, lambda d, h, o, n: d.trend(h, o, n))
+def get_trend(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 14, scope: str | None = None):
+    return _v2("trend", profile, scope, days, lambda d, h, o, n: d.trend(h, o, n))
 
 
 @router.get("/anomalies")
-def get_anomalies(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 28):
-    return _v2("anomalies", profile, all_profiles, days, lambda d, h, o, n: d.anomalies_report(h, o, n))
+def get_anomalies(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 28, scope: str | None = None):
+    return _v2("anomalies", profile, scope, days, lambda d, h, o, n: d.anomalies_report(h, o, n))
 
 
 @router.get("/context")
-def get_context(profile: str | None = None, all_profiles: AllProfiles = False):
-    return _v2("context", profile, all_profiles, 1, lambda d, h, o, n: d.context(h, o))
+def get_context(profile: str | None = None, all_profiles: AllProfiles = False, scope: str | None = None):
+    return _v2("context", profile, scope, 1, lambda d, h, o, n: d.context(h, o))
 
 
 @router.get("/windows")
-def get_windows(profile: str | None = None, all_profiles: AllProfiles = False):
-    return _v2("windows", profile, all_profiles, 1, lambda d, h, o, n: d.windows(h, o))
+def get_windows(profile: str | None = None, all_profiles: AllProfiles = False, scope: str | None = None):
+    return _v2("windows", profile, scope, 1, lambda d, h, o, n: d.windows(h, o))
 
 
 @router.get("/optimise")
-def get_optimise(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7):
-    return _v2("optimise", profile, all_profiles, days, lambda d, h, o, n: d.optimise(h, o, n))
+def get_optimise(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
+    return _v2("optimise", profile, scope, days, lambda d, h, o, n: d.optimise(h, o, n))
 
 
 @router.get("/recommendations")
-def get_recommendations(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7):
-    return _v2("recommendations", profile, all_profiles, days, lambda d, h, o, n: d.recommendations(h, o, n, context=False),
+def get_recommendations(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
+    return _v2("recommendations", profile, scope, days, lambda d, h, o, n: d.recommendations(h, o, n, context=False),
                fresh=lambda d, h, o, out: d.with_context(out, h, o))  # the context rec depends on chat age: never cached

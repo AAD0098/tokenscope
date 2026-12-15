@@ -170,14 +170,17 @@ def api(tmp_path, monkeypatch):
     return mod
 
 
-def test_dashboard_routes(api):
-    m, s, t = api.get_models(), api.get_sessions(), api.get_trend()
-    assert (m['status'], s['status'], t['status']) == ('ok',) * 3 and m['scope'] == {'mode': 'all', 'profile': None}
+def test_dashboard_routes(api, monkeypatch):
+    api.cache_clear()
+    assert api.get_models()['scope']['mode'] == 'profile' and sum(x['calls'] for x in api.get_models()['models']) == 2  # default: this profile only
+    monkeypatch.setenv(api.COMBINED_ENV, '*')
+    m, s, t = api.get_models(scope='combined'), api.get_sessions(scope='combined'), api.get_trend(scope='combined')
+    assert (m['status'], s['status'], t['status']) == ('ok',) * 3 and m['scope']['mode'] == 'combined'
     assert sum(x['calls'] for x in m['models']) == 4 and m['days'] == 7
     assert len(s['sessions']) == 3 and not any(r in json.dumps(s) for r in ('"hub"', '"kid"', '"solo"'))
     assert t['days'] == 14 and len(t['buckets']) == 14 and sum(b['calls'] for b in t['buckets'] if b['covered']) == 4
     assert sum(x['calls'] for x in api.get_models(profile='coder')['models']) == 2
-    assert api.get_trend(days=3)['days'] == 3 and api.get_models(profile='nope')['status'] == 'error'
+    assert api.get_trend(days=3, scope='combined')['days'] == 3 and api.get_models(profile='nope')['status'] == 'error'
 
 
 def bare(**kw):

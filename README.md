@@ -167,6 +167,8 @@ FIRST: results over 20k tokens (25,000 tokens, worst: mcp:cce): limit/paginate o
 
 ### The context alert
 
+> **Disclosure.** The default alert is not limited to local interactive sessions. It applies to any main chat of the `default` profile except `cron` and `batch` runs, so a chat that arrives through a **gateway** (a messaging platform) gets the same note too, and the model may be asked to write `LATEST.md` in the folder that gateway chat runs in. Run `hermes tokenscope alert off` if you do not want that.
+
 When the main chat (the `default` profile, not delegated children or cron jobs) gets large, TokenScope adds one short note to your next message, asking the agent to tell you and to write a handoff file. Each level fires at most once per chat. The note is never added to the system prompt, so the prompt cache stays intact.
 
 | Level | Default trigger | What happens |
