@@ -17,20 +17,24 @@ from test_v2 import make_home
 def api(tmp_path, monkeypatch):
     home = make_home(tmp_path)
     hc = types.ModuleType("hermes_constants")
-    hc.get_hermes_home = lambda: home
+    holder = {"home": home}
+    hc.get_hermes_home = lambda: holder["home"]
     monkeypatch.setitem(sys.modules, "hermes_constants", hc)
     spec = importlib.util.spec_from_file_location("ts_plugin_api_cache", DASHBOARD / "plugin_api.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.home = home
+    mod.switch = lambda name: holder.update(home=home if name == "default" else home / "profiles" / name)
+    monkeypatch.setenv(mod.COMBINED_ENV, "*")  # these tests also exercise authorized profiles and the combined set
     yield mod
     mod.cache_clear()
 
 
 def test_route_cache_and_flights_stay_bounded_across_arbitrary_ranges(api):
     for days in range(1, 91):
-        for prof in (None, "coder", "default"):
-            assert api.get_trend(profile=prof, days=days)["status"] == "ok"
+        for prof in ("default", "combined", "coder"):  # three distinct profile sets x 90 ranges = 270 keys > the 256 cap
+            api.switch("coder" if prof == "coder" else "default")
+            assert (api.get_trend(scope="combined", days=days) if prof == "combined" else api.get_trend(days=days))["status"] == "ok"
     s = api.cache_stats()
     assert s["routes"]["entries"] <= api.ROUTE_CACHE_MAX and s["routes"]["in_flight"] == 0
     assert s["routes"]["evictions"] > 0
@@ -65,10 +69,15 @@ def test_concurrent_identical_requests_compute_once(api, monkeypatch):
 
 
 def test_profile_and_range_are_isolated(api):
-    a, c = api.get_overview(), api.get_overview(profile="coder")
-    assert a["scope"] == {"mode": "all", "profile": None} and c["scope"] == {"mode": "profile", "profile": "coder"}
+    a = api.get_overview(scope="combined")
+    api.switch("coder")
+    c = api.get_overview(profile="coder")
+    assert a["scope"]["mode"] == "combined" and c["scope"] == {"mode": "profile", "profile": "coder", "combined_available": True}
     assert a["week"]["calls"] != c["week"]["calls"]
-    assert api.get_overview()["scope"]["mode"] == "all"  # cached all-profiles payload, not the coder one
+    assert api.get_overview(scope="combined")["scope"]["mode"] == "combined"  # cached combined payload, not the coder one
+    assert api.get_overview()["scope"]["profile"] == "coder"  # the default is the active profile, not the combined payload
+    api.switch("default")
+    assert api.get_overview()["scope"]["profile"] == "default"
     assert api.get_tools(days=1)["days"] == 1 and api.get_tools(days=7)["days"] == 7
 
 
@@ -106,6 +115,7 @@ def test_cachebust_shares_the_bounded_route_cache(api, monkeypatch):
 
 
 def test_stats_hold_no_names_paths_or_payloads(api):
+    api.switch("coder")
     api.get_overview(profile="coder")
     s = repr(api.cache_stats())
     assert "coder" not in s and str(api.home) not in s and "calls" not in s

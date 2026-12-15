@@ -25,17 +25,19 @@
 
   // ---- data ----------------------------------------------------------------------------------------------
   // phase: loading | failed (network/HTTP) | done. A payload's own `status` (error/unavailable) is handled by Async.
-  function useApi(path, nonce) {
-    const [s, setS] = useState({ phase: "loading", data: null, error: null });
+  function useApi(path, nonce, scope) {
+    const [s, setS] = useState({ phase: "loading", data: null, error: null, scope });
     useEffect(() => {
       let live = true;
-      setS((p) => ({ ...p, phase: "loading" }));
-      // all=1 is explicit and wins over any ?profile= the host appends; the server reports the scope it used (payload.scope).
-      SDK.fetchJSON(API + path + (path.includes("?") ? "&" : "?") + "all=1")
-        .then((data) => live && setS({ phase: "done", data, error: null }))
-        .catch((e) => live && setS((p) => ({ phase: "failed", data: p.data, error: String((e && e.message) || e) })));
+      // A scope change (this profile <-> combined) drops the old report instead of showing it under the new label.
+      setS((p) => ({ phase: "loading", data: p.scope === scope ? p.data : null, error: null, scope }));
+      // No profile and no all=1: the server answers for this host's active profile. Combined is an explicit opt-in that the
+      // server only honours when the host authorized it; the server reports the scope it used (payload.scope).
+      SDK.fetchJSON(API + path + (scope === "combined" ? (path.includes("?") ? "&" : "?") + "scope=combined" : ""))
+        .then((data) => live && setS({ phase: "done", data, error: null, scope }))  // a failed refresh keeps `data` (stale) and sets phase "failed"
+        .catch((e) => live && setS((p) => ({ phase: "failed", data: p.data, error: String((e && e.message) || e), scope })));
       return () => { live = false; };
-    }, [path, nonce]);
+    }, [path, nonce, scope]);
     return s;
   }
 
@@ -346,19 +348,28 @@
       h("button", { key: k, type: "button", className: "ts-seg", "aria-pressed": value === k, onClick: () => onChange(k) }, l)));
   }
 
+  function ScopeToggle({ value, onChange }) {
+    const opts = [["profile", "This profile"], ["combined", "Combined"]];
+    return h("div", { className: "ts-toggle", role: "group", "aria-label": "Profiles to include" }, opts.map(([k, l]) =>
+      h("button", { key: k, type: "button", className: "ts-seg", "aria-pressed": value === k, onClick: () => onChange(k) }, l)));
+  }
+
   function scopeText(rec, ov) {
     const s = (ov.data && ov.data.scope) || (rec.data && rec.data.scope);
     if (!s) return [rec, ov].some((r) => r.phase === "loading") ? "" : "Scope not reported by the server. ";
-    return (s.mode === "profile" ? "Profile " + s.profile + " only. " : "All profiles on this machine. ");
+    return s.mode === "combined" ? "Combined: " + (s.profiles || []).map((n) => n).join(", ") + " (authorized by this host). "
+      : "Profile " + s.profile + " only. ";
   }
 
   function TokenScopePage() {
     const [period, setPeriod] = useState("week");  // matches the 7-day recommendations, tools and waste below
     const [nonce, setNonce] = useState(0);
-    const rec = useApi("recommendations?days=" + DAYS, nonce), ctx = useApi("context", nonce), ov = useApi("overview?days=" + DAYS, nonce);
-    const tools = useApi("tools?days=" + DAYS, nonce), waste = useApi("waste?days=" + DAYS, nonce), win = useApi("windows", nonce);
-    const opt = useApi("optimise?days=" + DAYS, nonce);
+    const [scope, setScope] = useState("profile");  // "combined" only by the user's choice, and only offered when the host allows it
+    const rec = useApi("recommendations?days=" + DAYS, nonce, scope), ctx = useApi("context", nonce, scope), ov = useApi("overview?days=" + DAYS, nonce, scope);
+    const tools = useApi("tools?days=" + DAYS, nonce, scope), waste = useApi("waste?days=" + DAYS, nonce, scope), win = useApi("windows", nonce, scope);
+    const opt = useApi("optimise?days=" + DAYS, nonce, scope);
     const busy = [rec, ctx, ov, tools, waste, win, opt].some((r) => r.phase === "loading");
+    const combinedOk = scope === "combined" || [rec, ov].some((r) => r.data && r.data.scope && r.data.scope.combined_available);
     const refresh = useCallback(() => setNonce((n) => n + 1), []);
     const unavailable = [rec, ov].every((r) => r.data && r.data.status === "unavailable");
     const main = ctx.data && ctx.data.status !== "error" && ctx.data.status !== "unavailable" ? mainChat(ctx.data) : null;
@@ -373,7 +384,7 @@
       h("header", { className: "ts-head" },
         h("div", null, h("h1", { className: "ts-h1" }, "Where your Hermes usage goes (proxy)"),
           h("p", { className: "ts-sub" }, scopeText(rec, ov) + "Figures are weighted units or estimates, never a bill.")),
-        h("div", { className: "ts-actions" }, h(Button, { onClick: refresh, disabled: busy, "aria-label": "Refresh all sections" }, busy ? "Refreshing\u2026" : "Refresh"))),
+        h("div", { className: "ts-actions" }, combinedOk ? h(ScopeToggle, { value: scope, onChange: setScope }) : null, h(Button, { onClick: refresh, disabled: busy, "aria-label": "Refresh all sections" }, busy ? "Refreshing\u2026" : "Refresh"))),
       unavailable ? h(Note, { kind: "unavailable" }, "TokenScope could not be loaded by the dashboard process, so nothing below can be read. See docs/dashboard.md (install).") : null,
       h("div", { className: cls("ts-top", hot && "ts-top-hot") }, hot ? [ctxSec, firstSec] : [firstSec, ctxSec]),
       h(Section, { id: "opt", title: "What to change, and how to verify it", aside: "tokenscope optimise \u00b7 last " + DAYS + " days" }, h(Optimise, { res: opt })),

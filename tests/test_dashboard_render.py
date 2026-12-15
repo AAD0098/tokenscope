@@ -48,9 +48,9 @@ PERIOD = {"calls": 357, "weighted": 5_434_511, "prev_weighted": 2_439_363, "chan
 CHAT_SOON = {"cap": 160_000, "handoff_soon": 120_000, "handoff_now": 150_000, "stale_s": 21_600}
 NO_LIMIT = {"limit": "unknown", "pct_of_limit": "unknown", "background_budget_pct": "unknown"}
 OK = {
-    "overview": {"status": "ok", "scope": {"mode": "all", "profile": None}, "label": "proxy, not billing", "week_days": 7, "today": PERIOD,
+    "overview": {"status": "ok", "scope": {"mode": "profile", "profile": "default", "combined_available": False}, "label": "proxy, not billing", "week_days": 7, "today": PERIOD,
                  "week": {**PERIOD, "calls": 4776, "weighted": 112_664_445, "prev_weighted": None, "change_pct": None}},
-    "recommendations": {"status": "ok", "scope": {"mode": "all", "profile": None}, "days": 7, "label": "proxy, not billing", "note": "rule-based from measured data; no savings are promised",
+    "recommendations": {"status": "ok", "scope": {"mode": "profile", "profile": "default", "combined_available": False}, "days": 7, "label": "proxy, not billing", "note": "rule-based from measured data; no savings are promised",
                         "recommendations": [
                             {"rank": 1, "kind": "home_folder", "title": "Most usage comes from chats opened in the home folder", "confidence": "measured",
                              "evidence": {"home_folder_share_pct": 87, "weighted_units": 98_038_016, "label": "proxy, not billing"},
@@ -146,7 +146,7 @@ def test_ok_state(dashboard, browser, width):
     ctx, page, problems = open_page(browser, dashboard["base"], SIZES[width], OK)
     text = page.inner_text(".ts-page")
     # answer first: recommendation #1 title, its evidence, badges
-    assert "All profiles on this machine" in page.locator(".ts-head").inner_text()  # the scope the server reported
+    assert "Profile default only." in page.locator(".ts-head").inner_text() and page.locator("[aria-label='Profiles to include']").count() == 0  # the scope the server reported
     assert "Where your Hermes usage goes (proxy)" in page.locator(".ts-h1").inner_text() and "allowance" not in text
     # a hand-off is the top-line signal: the context card leads, the duplicate recommendation is not repeated
     order = page.evaluate("[...document.querySelectorAll('.ts-top > section')].map(e => e.className)")

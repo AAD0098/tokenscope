@@ -35,8 +35,10 @@ dashboard". Payload `status: unavailable` (tokenscope not importable): "could no
 page-level notice when recommendations and usage both say so). `status: error`: "could not be computed". Empty: a plain sentence
 per section. Refresh re-requests everything; the backend answers repeats within 30 s from a bounded cache, and identical requests in flight are computed once.
 
-The page sends `all=1` on every call. The server lets `all` win over any `?profile=` the host appends from its switcher,
-and returns the scope it used (`scope`); the header shows that ("All profiles on this machine" / "Profile X only").
+The page sends no profile and no `all=1`: the server answers for the host's active profile, including model and project metadata from that profile's `state.db`, and
+returns the scope it used (`scope`); the header shows that ("Profile X only"). A **This profile / Combined** toggle appears only when the server reports
+`combined_available` (the host set `TOKENSCOPE_COMBINED_PROFILES`, see [dashboard-v2-api.md](dashboard-v2-api.md)); choosing Combined sends `scope=combined`
+and drops the previous report. Switching profiles never shows the previous profile's report: cached reports are keyed by profile set.
 
 ## Desktop app (the Electron sidebar)
 
@@ -61,7 +63,7 @@ Capabilities -> Plugins (Hermes Market -> Plugins in the redesign) as *TokenScop
 **Tests.** `tests/test_desktop_plugin.py` (static: default export, both contributions, order 51, import allow-list, the host's
 `plugin_validate_desktop` lint, no dollar figures, token-only colours, manifest position). `tests/desktop/runtime-registration.test.tsx` runs the file through the
 desktop's real runtime loader under vitest (copy it into `apps/desktop/src/contrib/`, see its header): both contributions register, the page renders from the fixture
-payloads, every request is `tokenscope/...&all=1`, the error state shows, and disabling removes row and styles.
+payloads, no request carries `all=`, `profile=` or `scope=`, the error state shows, and disabling removes row and styles.
 
 ## Install (user plugin)
 
@@ -85,7 +87,7 @@ TOKENSCOPE_EVIDENCE=1 python -m pytest tests/test_dashboard_render.py   # keep e
 
 ## Known limits
 
-- Context % reflects the newest main call across all profiles, which may be the session you are in right now.
+- Context % reflects the newest main call of the active profile (of every authorized profile in the combined view), which may be the session you are in right now.
 - Recommendations, tools and waste are fixed at 7 days; only the usage block follows the toggle.
 - Evidence labels for unknown keys are humanised from the key name; a new rule in the API shows up as raw numbers until a label is added to `EVID` in `index.js`.
 - Not tested: `plugins.isolation: host` mode, a screen reader, axe, and the host's real multi-profile switcher beyond ignoring it.
