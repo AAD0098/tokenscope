@@ -416,14 +416,15 @@ def test_no_network_is_opened(monkeypatch):
     assert doc_of(busy_snapshot())['findings']
 
 
-def test_r08_zero_baseline_alerts_are_dropped(monkeypatch):
+def test_r08_relies_on_central_semantics_and_counts_new_activity(monkeypatch):
     from tokenscope import anomalies
-    alerts = [dict(scope='session', key='k', metric='rebuilds', value=4, baseline_median=0, score=9.0)]
+    alerts = [dict(scope='session', key='k', metric='weighted_units', value=90000, baseline_median=0, score=None, state='new_activity'),
+              dict(scope='session', key='k2', metric='weighted_units', value=9, baseline_median=1.0, score=9.0, state='unexpected_deviation')]
     monkeypatch.setattr(anomalies, 'report', lambda *a, **k: dict(alerts=alerts))
-    assert op.r08_anomalies(snap(rows=long_session('a'))) == []
-    monkeypatch.setattr(anomalies, 'report', lambda *a, **k: dict(alerts=alerts + [dict(alerts[0], baseline_median=1.0)]))
     (f,) = op.r08_anomalies(snap(rows=long_session('a')))
-    assert f['observation']['zero_baseline_alerts_excluded'] == 1
+    assert f['observation']['session_alerts'] == 2 and f['observation']['new_activity_alerts'] == 1
+    monkeypatch.setattr(anomalies, 'report', lambda *a, **k: dict(alerts=[]))
+    assert op.r08_anomalies(snap(rows=long_session('a'))) == []
 
 
 def test_upper_bound_sizes_rank_after_measured_ones_in_a_tier():

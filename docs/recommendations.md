@@ -64,7 +64,7 @@ ledger + state.db + tool results + outcomes + compression experiments   (read on
 | R05 | `model_allocation` | one model >= 50% of weighted units | insufficient evidence below 30 joined outcomes; else counterfactual: simulated, or "keep" | `counterfactual.compare`, `outcomes.join` |
 | R06 | `delegation` | >= 5 child sessions carrying >= 25% of weighted units | observed (overhead, not waste) | state.db `parent_session_id` |
 | R07 | `failures` | >= 10 failed calls and >= 2% of main calls, or >= 5 failed verified tasks | observed | latency rows (`outcome != success`) |
-| R08 | `anomalies` | the anomaly engine flags a day or session against a non-zero baseline median | observed | `anomalies.report` (modified z, 28-day baseline) |
+| R08 | `anomalies` | the anomaly engine flags a day or session (`unexpected_deviation`, `repeated_deviation`, or genuinely large `new_activity`; zero/near-zero baselines are otherwise abstained from centrally, in `anomalies.py`) | observed | `anomalies.report` (modified z, 28-day baseline) |
 | R09 | `budget_pressure` | a configured `limits.json` route budget >= 80% used in a rolling window | observed | `attrib.windows_report` |
 | R10 | `quality_adjusted` | below 30 joined outcomes: always, as "collect evidence"; otherwise when two profiles' bootstrap CIs of weighted-per-success do not overlap | insufficient evidence / inferred | `outcomes.grouped` |
 | R11 | `semantic_cache` | **not in the fast report.** `cache-sim` scans request text and is not bounded enough for a default run; `coverage.not_assessed` says so | | `tokenscope cache-sim` |
@@ -153,6 +153,7 @@ Each finding carries a `verification` block. For actionable findings this is a s
 - `chars / 4` token estimates are labelled `estimate` or `upper_bound`; they are not provider token accounting.
 - Cache rebuilds after idle gaps are an *association*. The provider does not report cache expiry, so a cause is never stated. When a call reads at least 90% of the previous prompt from cache, the large write is a big append, not a rebuild, and is not counted.
 - Without workload or outcome data, an anomaly can be more successful work. The finding says that.
+- Anomaly states (`anomalies.py`, shared by `tokenscope anomalies`, the dashboard and R08): `insufficient_baseline`, `new_activity`, `expected_variability`, `unexpected_deviation`, `repeated_deviation`. A zero or near-zero baseline median (under 10% of the per-metric floor) is never scored; the value is `new_activity` only if it reaches the floor (weighted units 5,000; calls 10; peak prompt 20,000; rebuild rate 0.2) and exceeds 1.5x the largest other baseline value, otherwise it abstains. Against a real baseline a high flag also needs a rise of at least 25% of the floor and 50% of the median. R08 reports `observation.new_activity_alerts` (replaces `zero_baseline_alerts_excluded`).
 
 ## JSON
 

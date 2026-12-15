@@ -579,9 +579,7 @@ def r08_anomalies(s):
         a = anomalies.report(s.all_rows, s.meta, s.now, s.days, s.mult, covered_from=s.start)
     except Exception:  # noqa: BLE001 - anomalies with too little data must not break the report
         return []
-    raw = a.get('alerts') or []
-    # an outlier against a baseline median of 0 (e.g. the first rebuild after quiet days) is not a usable comparison
-    alerts = [x for x in raw if x.get('baseline_median')]
+    alerts = a.get('alerts') or []  # zero/near-zero baselines are already abstained or labelled new_activity centrally
     if not alerts:
         return []
     days = [x for x in alerts if x['scope'] == 'day']
@@ -593,9 +591,9 @@ def r08_anomalies(s):
     return [finding(
         'R08', 'anomalies', category='anomalies', title='Some sessions or days are unusual against your own baseline',
         status='observation', level='observed', scope=dict(source=s.source),
-        observation=dict(day_alerts=len(days), session_alerts=len(sess), zero_baseline_alerts_excluded=len(raw) - len(alerts), by_metric=dict(sorted(metrics.items())),
+        observation=dict(day_alerts=len(days), session_alerts=len(sess), new_activity_alerts=sum(x.get('state') == 'new_activity' for x in alerts), by_metric=dict(sorted(metrics.items())),
                          top=[dict(scope=x['scope'], key=clean(x['key']), metric=x['metric'], value=x['value'],
-                                   baseline_median=x['baseline_median'], score=x['score']) for x in alerts[:5]],
+                                   baseline_median=x['baseline_median'], score=x['score'], state=x.get('state')) for x in alerts[:5]],
                          method=a.get('method'), threshold=a.get('threshold'),
                          metrics_not_scored=(a.get('summary') or {}).get('metrics_not_scored'), window_days=s.days),
         impact=dict(metric='alerts', value=len(alerts), qualifier='observed', share_of_window_input=None,
