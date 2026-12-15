@@ -62,7 +62,67 @@
         "additionalProperties": { "type": ["string", "integer"] }
       }
     },
+    "project": {
+      "description": "Present only with `--project`. Additive within v1. How the window's calls were attributed to projects; work with no recorded project is `unallocated` and never assigned. Labels are directory base names, never paths.",
+      "type": "object",
+      "required": ["requested", "status", "attribution_sessions", "unallocated", "projects"],
+      "properties": {
+        "requested": { "type": "string" },
+        "status": { "enum": ["ok", "not_found", "attribution_unavailable"] },
+        "attribution_sessions": {
+          "type": "object",
+          "required": ["explicit", "inferred", "unavailable"],
+          "properties": { "explicit": { "type": "integer" }, "inferred": { "type": "integer" }, "unavailable": { "type": "integer" } }
+        },
+        "unallocated": {
+          "type": "object",
+          "required": ["calls", "share_of_calls"],
+          "properties": { "calls": { "type": "integer" }, "share_of_calls": { "type": ["number", "null"] }, "note": { "type": "string" } }
+        },
+        "attribution_note": { "type": "string" },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["project", "attribution", "sessions", "calls"],
+            "properties": { "project": { "type": "string" }, "attribution": { "enum": ["explicit", "inferred"] }, "sessions": { "type": "integer" }, "calls": { "type": "integer" } }
+          }
+        }
+      }
+    },
+    "usage_context": {
+      "description": "Additive within v1; null when the window has no calls. Workload in the user's own terms, never money: weighted units per active day against the user's own earlier active days, concentration and weighted units per verified success. `subscription_quota` is always `not_observable`: plan, quota and remaining capacity are not visible, and no figure here is a share of an account limit.",
+      "type": ["object", "null"],
+      "required": ["weighted_units", "active_days", "baseline", "concentration", "verified", "subscription_quota", "note"],
+      "properties": {
+        "weighted_units": { "type": "number" },
+        "active_days": { "type": "integer" },
+        "weighted_per_active_day": { "type": ["number", "null"] },
+        "baseline": {
+          "type": "object",
+          "properties": { "active_days": { "type": "integer" }, "weighted_per_active_day": { "type": ["number", "null"] }, "change_ratio": { "type": ["number", "null"] }, "basis": { "type": "string" } }
+        },
+        "concentration": {
+          "type": "object",
+          "properties": {
+            "sessions": { "type": "integer" }, "top_session_share_of_weighted": { "type": ["number", "null"] },
+            "top_project": { "type": ["string", "null"] }, "top_project_share_of_weighted": { "type": ["number", "null"] }, "attributed_share_of_weighted": { "type": ["number", "null"] }
+          }
+        },
+        "verified": {
+          "type": "object",
+          "properties": { "joined_tasks": { "type": "integer" }, "min_tasks": { "type": "integer" }, "weighted_per_verified_success": { "type": ["number", "null"] } }
+        },
+        "subscription_quota": { "const": "not_observable" },
+        "note": { "type": "string" }
+      }
+    },
     "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "groups": {
+      "description": "Additive within v1. Findings grouped into problems; every finding is in exactly one group. A group's impact is its primary finding's alone: sizes are never summed.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/group" }
+    },
     "conclusion": { "enum": ["recommendations", "observations_only", "no_supported_recommendation", "no_data"] },
     "rule_errors": {
       "type": "array",
@@ -71,6 +131,68 @@
     "notes": { "type": "array", "items": { "type": "string" } }
   },
   "$defs": {
+    "group": {
+      "type": "object",
+      "required": ["id", "title", "kind", "primary", "members", "findings", "scope", "evidence_level", "mechanism_status", "possible_mechanism",
+                   "alternative_explanations", "suggested_intervention", "risks", "verification_plan", "additive", "priority"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^G-[0-9a-f]{6}$" },
+        "priority": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "enum": ["actionable", "investigation", "observation", "evidence_collection", "verified_improvement"] },
+        "primary": { "type": "string", "description": "Finding id." },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "relation", "shared_sessions"],
+            "properties": {
+              "id": { "type": "string" },
+              "relation": { "enum": ["confirmed_common_mechanism", "likely_associated", "shared_observation", "independent"], "description": "To the primary. confirmed_common_mechanism needs a rule-declared relationship plus supporting session data; overlap alone is only shared_observation." },
+              "shared_sessions": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "findings": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "scope": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+        "sessions_affected": { "type": "integer", "minimum": 0 },
+        "evidence_level": { "enum": ["experimentally_verified", "observed", "inferred", "simulated", "insufficient_evidence"], "description": "Never stronger than the weakest evidence of the primary and its declared-related members." },
+        "observed": { "type": "object" },
+        "impact": { "type": "object" },
+        "why_it_matters": { "type": "string" },
+        "mechanism_status": { "enum": ["confirmed", "hypothesis", "unidentified"] },
+        "possible_mechanism": { "type": "string" },
+        "alternative_explanations": { "type": "array", "items": { "type": "string" } },
+        "suggested_intervention": { "type": "string" },
+        "risks": { "type": "array", "items": { "type": "string" } },
+        "intervention_risk": { "enum": ["low", "medium", "high"] },
+        "verification_plan": { "type": "object" },
+        "additive": { "const": false },
+        "note": { "type": "string" },
+        "configuration": {
+          "description": "Additive. Allowlisted Hermes settings (tokenscope/hermesconfig.py) relevant to this finding, read per affected profile. `precise` only when the installed Hermes is the version the key was verified against and every value was read; otherwise `conditional`: check whether the key exists, no instruction. Never applied automatically; `rollback` restores the observed values.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "mode", "observed", "applies_to_profiles", "intervention", "consequences", "verification", "rollback", "verified_against", "automatic"],
+            "properties": {
+              "key": { "type": "string" }, "effect": { "type": "string" }, "mode": { "enum": ["precise", "conditional"] },
+              "hermes_version": { "type": ["string", "null"] }, "verified_against": { "type": "string" },
+              "version_status": { "enum": ["verified", "unverified", "unknown"] }, "documented_in": { "type": "array", "items": { "type": "string" } },
+              "applies_to_profiles": { "type": "array", "items": { "type": "string" } },
+              "observed": {
+                "type": "array",
+                "items": { "type": "object", "required": ["profile", "state"],
+                           "properties": { "profile": { "type": "string" }, "state": { "enum": ["set", "default", "invalid", "unknown"] }, "value": {}, "reason": { "type": "string" } } }
+              },
+              "intervention": { "type": "string" }, "consequences": { "type": "array", "items": { "type": "string" } },
+              "verification": { "type": "string" }, "rollback": { "type": "array", "items": { "type": "string" } },
+              "note": { "type": "string" }, "automatic": { "const": false }
+            }
+          }
+        }
+      }
+    },
     "finding": {
       "type": "object",
       "required": ["id", "rule", "priority", "category", "title", "status", "evidence_level", "scope", "observation", "impact",
@@ -81,10 +203,17 @@
         "priority": { "type": "integer", "minimum": 1 },
         "category": {
           "enum": ["tool_output", "repeated_reads", "context_growth", "cache_rebuilds", "model_allocation", "delegation", "failures",
-                   "anomalies", "budget_pressure", "quality_adjusted", "semantic_cache", "context_compression"]
+                   "anomalies", "budget_pressure", "quality_adjusted", "semantic_cache", "context_compression", "latency", "project",
+                   "tool_candidates", "workload"]
         },
         "title": { "type": "string" },
         "status": { "enum": ["verified", "investigate", "experiment", "observation", "collect_evidence"] },
+        "kind": { "enum": ["actionable", "investigation", "observation", "evidence_collection", "verified_improvement"], "description": "Additive. Mapped from status: investigate=actionable, experiment=investigation, observation, collect_evidence=evidence_collection, verified=verified_improvement." },
+        "possible_cause": { "type": "string", "description": "Additive. A hypothesis unless the rule's data supports it; may say the cause is not identified." },
+        "alternative_explanations": { "type": "array", "items": { "type": "string" }, "description": "Additive." },
+        "intervention_risk": { "enum": ["low", "medium", "high"], "description": "Additive. Declared per rule; used as a ranking tie-break, not a score." },
+        "group": { "type": "string", "pattern": "^G-[0-9a-f]{6}$", "description": "Additive. Id of the group this finding belongs to." },
+        "group_relation": { "enum": ["primary", "confirmed_common_mechanism", "likely_associated", "shared_observation", "independent"], "description": "Additive. Relation to the group's primary; `independent` = alone in its group." },
         "evidence_level": { "enum": ["experimentally_verified", "observed", "inferred", "simulated", "insufficient_evidence"] },
         "scope": {
           "type": "object",
@@ -92,7 +221,7 @@
           "description": "Names only (tool, profile, model, association); never paths or raw session ids.",
           "properties": { "source": { "type": "string" } }
         },
-        "observation": { "type": "object", "description": "Rule-specific supporting metrics and sample sizes; unknown values are null." },
+        "observation": { "type": "object", "description": "Rule-specific supporting metrics and sample sizes; unknown values are null. R03 (additive, within v1): `triggers` {pressure_uncached, growth_rewrites, configured_threshold_only} session counts, `capacity_sources` {explicit, recorded, unknown} session counts, `trigger_basis`, and per top session `triggers`, `peak_pressure` (input/capacity, null when capacity unknown), `uncached_share`, `growth_per_call`, `rebuilds`, `rebuild_rate`, `cache_write_tokens`, `capacity_sources`. R01/R15 (additive): `exposure_split` {cache_read_tokens, cache_write_tokens, uncached_tokens, unattributed_tokens, basis}, `compaction`, `attribution_impossible`. R02 (additive): `identical_size_no_command_between`, `identical_size_after_shell_command`, `after_write_or_edit_tool_excluded`, `order_unknown_excluded`, `repeated_discovery_same_size`. R13: `groups` (comparable source/model/prompt-size/cache groups; `output_tokens_per_s.basis` is `decode_interval` or `broader_total_duration_proxy`), `availability`. R14: project comparison fields. R16 (workload): `stratum`, `earlier`/`later` period blocks (joined, successes, pass_rate, weighted_per_success, cache_write_per_success, tool_calls_per_success, wall_s_per_success each {value, ci95, n}), `direction`, `excluded` counts (unknown_usage, partially_unknown_usage, unjoined, mixed_profile_or_model, no_project), `min_joined_per_period`; the evidence_collection form lists `strata_listed` with what is missing." },
         "impact": {
           "type": "object",
           "required": ["metric", "value", "qualifier", "basis", "additive"],
@@ -102,6 +231,16 @@
             "qualifier": { "enum": ["observed", "estimate", "upper_bound", "simulated", "experimental"] },
             "share_of_window_input": { "type": ["number", "null"] },
             "share_of_window_weighted": { "type": ["number", "null"] },
+            "pressure": {
+              "description": "Additive. What the calls of this finding's own sessions are made of, as shares of their own tokens (known usage only; null = the route does not report that field, never zero). Not a share of any account limit.",
+              "type": "object",
+              "properties": {
+                "basis": { "type": "string" }, "sessions": { "type": "integer" }, "calls": { "type": "integer" },
+                "input_tokens": { "type": "integer" }, "output_tokens": { "type": "integer" },
+                "cache_read_share_of_input": { "type": ["number", "null"] }, "uncached_input_share_of_input": { "type": ["number", "null"] }, "cache_write_share_of_input": { "type": ["number", "null"] },
+                "output_share_of_tokens": { "type": ["number", "null"] }, "top_session_share_of_weighted": { "type": ["number", "null"] }
+              }
+            },
             "basis": { "type": "string" },
             "additive": { "const": false }
           }
@@ -118,15 +257,61 @@
         "verification": {
           "type": "object",
           "required": ["method", "automatic"],
+          "description": "Additive within v1: every finding also carries the plan fields below (baseline ... revert_if) and `command_plan`. Nothing is run automatically; a command with requires_owner_approval executes a suite or command (which may spend inference quota) or changes an opt-in setting, and needs the owner's explicit approval first. `<placeholder>` tokens in commands are values to fill in.",
           "properties": {
             "method": { "type": "string" },
             "commands": { "type": "array", "items": { "type": "string" } },
-            "automatic": { "const": false }
+            "automatic": { "const": false },
+            "baseline": { "type": "string" },
+            "suggested_change": { "type": "string" },
+            "comparable_workload": { "type": "string" },
+            "outcome_measurement": { "type": "string" },
+            "resource_metrics": { "type": "array", "items": { "type": "string" } },
+            "minimum_observation": { "type": "string" },
+            "confounders": { "type": "array", "items": { "type": "string" } },
+            "acceptance_criteria": { "type": "array", "items": { "type": "string" } },
+            "revert_if": { "type": "array", "items": { "type": "string" } },
+            "requires_owner_approval": { "type": "boolean" },
+            "command_plan": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["command", "requires_owner_approval", "automatic"],
+                "properties": {
+                  "command": { "type": "string" },
+                  "requires_owner_approval": { "type": "boolean" },
+                  "approval_reason": { "type": "string" },
+                  "automatic": { "const": false }
+                }
+              }
+            }
           }
         },
         "limitations": { "type": "array", "items": { "type": "string" } },
         "inspect": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "overlaps_with": { "type": "array", "items": { "type": "string" } }
+        "overlaps_with": { "type": "array", "items": { "type": "string" } },
+        "configuration": {
+          "description": "Additive. Allowlisted Hermes settings (tokenscope/hermesconfig.py) relevant to this finding, read per affected profile. `precise` only when the installed Hermes is the version the key was verified against and every value was read; otherwise `conditional`: check whether the key exists, no instruction. Never applied automatically; `rollback` restores the observed values.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "mode", "observed", "applies_to_profiles", "intervention", "consequences", "verification", "rollback", "verified_against", "automatic"],
+            "properties": {
+              "key": { "type": "string" }, "effect": { "type": "string" }, "mode": { "enum": ["precise", "conditional"] },
+              "hermes_version": { "type": ["string", "null"] }, "verified_against": { "type": "string" },
+              "version_status": { "enum": ["verified", "unverified", "unknown"] }, "documented_in": { "type": "array", "items": { "type": "string" } },
+              "applies_to_profiles": { "type": "array", "items": { "type": "string" } },
+              "observed": {
+                "type": "array",
+                "items": { "type": "object", "required": ["profile", "state"],
+                           "properties": { "profile": { "type": "string" }, "state": { "enum": ["set", "default", "invalid", "unknown"] }, "value": {}, "reason": { "type": "string" } } }
+              },
+              "intervention": { "type": "string" }, "consequences": { "type": "array", "items": { "type": "string" } },
+              "verification": { "type": "string" }, "rollback": { "type": "array", "items": { "type": "string" } },
+              "note": { "type": "string" }, "automatic": { "const": false }
+            }
+          }
+        }
       }
     }
   }

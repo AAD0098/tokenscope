@@ -149,13 +149,8 @@ def test_r02_identical_repeats_are_a_potential_inefficiency_only():
 
 # ---- R03 context growth -----------------------------------------------------------------------------------------
 
-def test_r03_flags_sustained_large_context_with_cache_share_and_tradeoffs():
-    (f,) = op.r03_context_growth(snap(rows=long_session('a', n=12)))
-    o = f['observation']
-    assert o['sessions'] == 1 and o['calls_over_threshold'] == 12 and o['cache_read_share_of_those_calls'] > 0.9
-    assert any('cache write' in t for t in f['recommendation']['tradeoffs'])
-    assert f['verification']['method'] == 'paired_configuration_comparison' and f['verification']['automatic'] is False
-    assert re.fullmatch(r'[0-9a-f]{8}', o['top_sessions'][0]['session'])  # sid8 hash, never the raw id
+def test_r03_large_stable_cached_session_no_longer_fires_on_token_count():
+    assert op.r03_context_growth(snap(rows=long_session('a', n=12))) == []  # 130K, 99% cached: not a finding
 
 
 def test_r03_short_spikes_or_small_sessions_are_normal_workload():
@@ -285,7 +280,8 @@ def test_r12_only_completed_experiments_are_verified():
 # ---- engine: ranking, overlaps, abstention, determinism, contract --------------------------------------------------
 
 def busy_snapshot():
-    rows = long_session('a', n=15) + rebuild_session('b', 12, gap=900, start=T0 + 40_000)
+    uncached = [row('a', i, T0 + 30 * i, 130_000 + i) for i in range(15)]  # R03: unknown capacity, re-sent uncached
+    rows = uncached + rebuild_session('b', 12, gap=900, start=T0 + 40_000)
     rs = [result('a', 'mcp__docs__fetch', 120_000, T0 + i, later=5) for i in range(4)]
     rs += [result('a', 'read_file', 8_000, T0 + 100 + i, path='x.py') for i in range(12)]
     return snap(rows=rows, results=rs)
@@ -294,8 +290,9 @@ def busy_snapshot():
 def test_ranking_is_deterministic_tiered_and_findings_are_not_summed():
     a, b = doc_of(busy_snapshot()), doc_of(busy_snapshot())
     assert a['findings'] == b['findings'] and a['findings']
-    tiers = [op.TIERS.index(f['status']) for f in a['findings']]
-    assert tiers == sorted(tiers) and [f['priority'] for f in a['findings']] == list(range(1, len(a['findings']) + 1))
+    keys = [op.rank_key(dict(f, _sessions=[])) for f in a['findings']]
+    assert [k[0] for k in keys] == sorted(k[0] for k in keys)  # evidence strength leads
+    assert [f['priority'] for f in a['findings']] == list(range(1, len(a['findings']) + 1))
     assert all(f['impact']['additive'] is False for f in a['findings'])
     assert 'total_savings' not in json.dumps(a)
     shared = {f['rule']: f['overlaps_with'] for f in a['findings']}
@@ -416,22 +413,22 @@ def test_no_network_is_opened(monkeypatch):
     assert doc_of(busy_snapshot())['findings']
 
 
-def test_r08_zero_baseline_alerts_are_dropped(monkeypatch):
+def test_r08_relies_on_central_semantics_and_counts_new_activity(monkeypatch):
     from tokenscope import anomalies
-    alerts = [dict(scope='session', key='k', metric='rebuilds', value=4, baseline_median=0, score=9.0)]
+    alerts = [dict(scope='session', key='k', metric='weighted_units', value=90000, baseline_median=0, score=None, state='new_activity'),
+              dict(scope='session', key='k2', metric='weighted_units', value=9, baseline_median=1.0, score=9.0, state='unexpected_deviation')]
     monkeypatch.setattr(anomalies, 'report', lambda *a, **k: dict(alerts=alerts))
-    assert op.r08_anomalies(snap(rows=long_session('a'))) == []
-    monkeypatch.setattr(anomalies, 'report', lambda *a, **k: dict(alerts=alerts + [dict(alerts[0], baseline_median=1.0)]))
     (f,) = op.r08_anomalies(snap(rows=long_session('a')))
-    assert f['observation']['zero_baseline_alerts_excluded'] == 1
+    assert f['observation']['session_alerts'] == 2 and f['observation']['new_activity_alerts'] == 1
+    monkeypatch.setattr(anomalies, 'report', lambda *a, **k: dict(alerts=[]))
+    assert op.r08_anomalies(snap(rows=long_session('a'))) == []
 
 
 def test_upper_bound_sizes_rank_after_measured_ones_in_a_tier():
     d = doc_of(busy_snapshot())
-    for tier in op.TIERS:
-        for lvl in op.LEVELS:
-            q = [f['impact']['qualifier'] == 'upper_bound' for f in d['findings'] if f['status'] == tier and f['evidence_level'] == lvl]
-            assert q == sorted(q)
+    for lvl in op.LEVELS:
+        q = [op.BASIS.index(f['impact']['qualifier']) for f in d['findings'] if f['evidence_level'] == lvl]
+        assert q == sorted(q)  # within one evidence level: observed, then estimates, then upper bounds
 
 
 def test_r07_failed_tasks_branch():
@@ -555,3 +552,303 @@ def test_bounded_runtime_on_a_large_synthetic_window(n):
     t = time.perf_counter()
     d = doc_of(snap(rows=rows, results=rs))
     assert time.perf_counter() - t < 20 and errors(d, SCHEMA) == []
+
+
+# ---- grouping, ranking and actionability (labelled fixtures, defined before the assertions) -----------------------
+# Each fixture states the truth it encodes: which findings are one problem, and why.
+
+def fx(rule, name, sessions=(), *, status='investigate', level='observed', qualifier='observed', value=1_000, share=0.05,
+       association=None, mech=(), action='Narrow the output of this tool with offsets and result limits.'):
+    scope = dict(source='hermes', **({'association': association} if association else {}))
+    return op.finding(rule, name, category='tool_output', title=f'{rule} {name}', status=status, level=level, scope=scope,
+                      observation=dict(n=1), impact=dict(metric='m', value=value, qualifier=qualifier, share_of_window_input=share,
+                                                         basis='fixture'),
+                      action=action, reason='fixture reason', tradeoffs=['fixture risk'], verification=dict(method='m', automatic=False),
+                      limitations=[], inspect=['tokenscope x'], sessions=sessions, mech=mech)
+
+
+def groups_of(*fs, **kw):
+    return op.build(None, snap=snap(rows=long_session('a', n=3)), days=7, now=NOW, rules=[lambda s: list(fs)], **kw)
+
+
+def by_id(d):
+    return {f['id']: f for f in d['findings']}
+
+
+def test_complete_overlap_declared_pair_is_likely_associated_never_confirmed():
+    S = [f's{i}' for i in range(4)]
+    d = groups_of(fx('R01', 'tool', S), fx('R02', 'reads', S))  # same sessions; R01/R02 declared associated, not confirmable
+    (g,) = d['groups']
+    (m,) = g['members']
+    assert m['relation'] == 'likely_associated' and g['mechanism_status'] == 'hypothesis' and m['shared_sessions'] == 4
+    assert g['additive'] is False and len(g['findings']) == 2 and len(d['findings']) == 2  # findings[] kept
+
+
+def test_complete_overlap_without_a_declared_relation_is_only_a_shared_observation():
+    S = ['s1', 's2', 's3']
+    d = groups_of(fx('R06', 'deleg', S), fx('R08', 'anom', S))
+    (g,) = d['groups']
+    assert g['members'][0]['relation'] == 'shared_observation' and g['mechanism_status'] == 'unidentified'
+    assert any('coincidence' in x for x in g['alternative_explanations'])
+
+
+def test_partial_overlap_below_half_stays_separate():
+    d = groups_of(fx('R01', 'a', ['s1', 's2', 's3', 's4']), fx('R02', 'b', ['s4', 's5', 's6', 's7']))  # 1 of 4 shared
+    assert len(d['groups']) == 2 and all(f['group_relation'] == 'independent' for f in d['findings'])
+    assert all(f['overlaps_with'] == [] for f in d['findings'])
+
+
+def test_independent_problems_in_one_profile_are_not_merged():
+    d = groups_of(fx('R01', 'a', ['s1', 's2', 's3']), fx('R04', 'idle', ['s7', 's8', 's9'], association='idle'))
+    assert len(d['groups']) == 2  # same profile, different sessions: no shared evidence
+
+
+def test_common_symptom_with_different_causes_is_not_one_mechanism():
+    S = [f's{i}' for i in range(5)]  # both are cache rebuilds in the same sessions, but idle gaps and rewrites differ
+    d = groups_of(fx('R04', 'idle', S, association='idle'), fx('R04', 'rw', S, association='context_rewrite', level='inferred'))
+    (g,) = d['groups']
+    assert g['members'][0]['relation'] == 'shared_observation' and 'confirmed' not in g['mechanism_status']
+    assert not any(m['relation'] == 'confirmed_common_mechanism' for m in g['members'])
+
+
+def test_confirmed_needs_declared_pair_and_supporting_data():
+    S = [f's{i}' for i in range(4)]
+    ok = groups_of(fx('R03', 'ctx', S, mech=S), fx('R04', 'rw', S, association='context_rewrite', level='inferred'))
+    (g,) = ok['groups']
+    assert g['members'][0]['relation'] == 'confirmed_common_mechanism' and g['mechanism_status'] == 'confirmed'
+    assert g['evidence_level'] == 'inferred'  # never stronger than the weakest primary evidence (R04 is inferred)
+    weak = groups_of(fx('R03', 'ctx', S, mech=[]), fx('R04', 'rw', S, association='context_rewrite', level='inferred'))
+    assert weak['groups'][0]['members'][0]['relation'] == 'likely_associated'  # declared but no trigger data: not confirmed
+
+
+def test_real_rows_long_rewriting_sessions_confirm_one_mechanism():
+    def rewriting(sid, start, n=16):
+        rows, prev = [], 0
+        for i in range(n):
+            p = 20_000 + 6_000 * i if i % 2 == 0 else int(prev * 0.95)  # grows, then pruning shrinks it and breaks the prefix
+            rows.append(row(sid, i, start + 30 * i, p, read=2_000, write=p - 2_000))
+            prev = p
+        return rows
+    d = doc_of(snap(rows=sum((rewriting(f's{k}', T0 + k * 10_000) for k in range(3)), [])))
+    g = next(g for g in d['groups'] if any(m['relation'] == 'confirmed_common_mechanism' for m in g['members']))
+    assert by_id(d)[g['primary']]['rule'] == 'R03' and g['mechanism_status'] == 'confirmed'
+    assert errors(d, SCHEMA) == []
+
+
+def test_insufficient_evidence_names_no_mechanism():
+    d = groups_of(fx('R04', 'unexplained', ['s1', 's2'], association='unexplained', level='inferred'),
+                  fx('R05', 'model', status='collect_evidence', level='insufficient_evidence', qualifier='observed'))
+    assert {g['mechanism_status'] for g in d['groups']} == {'unidentified'}
+    assert all(g['possible_mechanism'].startswith('Not ') for g in d['groups'] if g['evidence_level'] == 'insufficient_evidence')
+
+
+def test_huge_upper_bound_never_outranks_a_smaller_observed_problem():
+    big = fx('R01', 'big', ['s1'], qualifier='upper_bound', value=100_000_000, share=0.9, level='observed')
+    small = fx('R04', 'small', ['s2'], association='idle', qualifier='observed', value=5_000, share=0.001, status='observation')
+    d = groups_of(big, small)
+    assert [f['rule'] for f in d['findings']] == ['R04', 'R01'] and d['groups'][0]['primary'] == small['id']
+    # lower evidence loses to higher evidence whatever its size
+    weak = fx('R02', 'weak', ['s3'], level='inferred', qualifier='observed', value=10**9, share=0.99)
+    assert op.rank_key(small) < op.rank_key(weak)
+
+
+def test_rank_key_is_lexicographic_not_a_score():
+    a = fx('R01', 'a', ['s1', 's2'], share=0.01)
+    b = fx('R01', 'b', ['s1'], share=0.9)
+    assert op.rank_key(a) < op.rank_key(b)  # more affected sessions before a larger share
+    assert op.rank_key(fx('R02', 'c', ['s1'], share=0.5)) < op.rank_key(fx('R03', 'c', ['s1'], share=0.5))  # rule/id last, stable
+
+
+def test_output_is_deterministic_and_independent_of_rule_order():
+    a = doc_of(busy_snapshot())
+    b = doc_of(busy_snapshot())
+    assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+    s = busy_snapshot()
+    rev = op.build(None, snap=s, days=s.days, now=s.now, rules=list(reversed(op.RULES)))
+    assert [g['id'] for g in rev['groups']] == [g['id'] for g in a['groups']]
+    assert [f['id'] for f in rev['findings']] == [f['id'] for f in a['findings']]
+
+
+def test_healthy_install_has_no_problems():
+    rows = [row('a', i, T0 + i * 60, 5_000, read=4_000, write=100) for i in range(30)] + long_session('b', n=12)  # cached, stable
+    d = doc_of(snap(rows=rows))
+    # the only thing a healthy window may carry is the standing request to record outcomes (R05/R10 evidence collection)
+    assert {f['kind'] for f in d['findings']} <= {'evidence_collection'} and d['conclusion'] == 'observations_only'
+    assert not [f for f in d['findings'] if f['rule'] in ('R01', 'R02', 'R03', 'R04', 'R06', 'R07', 'R08', 'R09')]
+    nothing = op.build(None, snap=snap(rows=rows), days=7, now=NOW, rules=[op.r03_context_growth, op.r04_cache_rebuilds])
+    assert nothing['findings'] == [] and nothing['groups'] == [] and nothing['conclusion'] == 'no_supported_recommendation'
+    assert errors(nothing, SCHEMA) == []
+
+
+def test_kind_maps_from_status_and_status_is_kept():
+    d = doc_of(busy_snapshot())
+    assert all(f['kind'] == op.KIND_OF[f['status']] and f['kind'] in op.KINDS for f in d['findings'])
+    assert set(op.KIND_OF) == set(op.TIERS)
+
+
+def test_group_never_sums_and_references_known_findings():
+    d = doc_of(busy_snapshot())
+    ids = {f['id'] for f in d['findings']}
+    assert sorted(i for g in d['groups'] for i in g['findings']) == sorted(ids)  # each finding in exactly one group
+    assert all(g['additive'] is False and g['primary'] in ids and g['evidence_level'] in op.LEVELS for g in d['groups'])
+    assert errors(d, SCHEMA) == []
+
+
+def _every_rule_findings(monkeypatch):
+    from tokenscope import anomalies
+    monkeypatch.setattr(anomalies, 'report', lambda *a, **k: dict(alerts=[dict(scope='session', key='k', metric='m', value=1, baseline_median=1.0,
+                                                                              score=9.0, state='unexpected_deviation')]))
+    fs = list(doc_of(busy_snapshot())['findings'])
+    meta = {f'k{i}': dict(model='m', cwd=None, root=None, parent='hub') for i in range(6)}
+    rows = long_session('hub', n=3) + [r for i in range(6) for r in long_session(f'k{i}', n=3)]
+    failed = [dict(row('a', 100 + i, T0 + i, 0, known=False), outcome='error', error_type='rate_limit') for i in range(12)]
+    fs += op.r06_delegation(snap(rows=rows, meta=meta)) + op.r07_failures(snap(rows=long_session('a', n=40), failed=failed))
+    fs += op.r05_model_allocation(snap(rows=long_session('a'))) + op.r10_quality(snap(rows=long_session('a')))
+    fs += op.r08_anomalies(snap(rows=long_session('a')))
+    fs += op.r09_budgets(snap(rows=[dict(r, started_at=NOW - 600 + i, ended_at=NOW - 599 + i, provider='p')
+                                    for i, r in enumerate(long_session('a'))], route_limits={'p': {'5h': 100}}))
+    rep = dict(status='complete', baseline='full', margin=0.05, recommendations={'coding': {'arm': 'c'}}, comparisons=[], caveats=[])
+    fs += op.r12_compression(snap(experiments=[('e1', rep)]))
+    return fs
+
+
+def test_every_rule_answers_the_seven_questions(monkeypatch):
+    fs = _every_rule_findings(monkeypatch)
+    assert {f['rule'] for f in fs} >= {'R01', 'R02', 'R03', 'R04', 'R05', 'R06', 'R07', 'R08', 'R09', 'R10', 'R12'}
+    for f in fs:
+        r = f['recommendation']
+        for name, v in (('observed', f['observation']), ('why it matters', r['reason']), ('evidence', f['evidence_level']),
+                        ('possible cause', f['possible_cause']), ('what to change', r['action']), ('risks', r['tradeoffs']),
+                        ('how to verify', f['verification'])):
+            assert v, (f['id'], name)
+        assert f['alternative_explanations'] and f['intervention_risk'] in op.RISKS
+    d = doc_of(busy_snapshot())
+    for g in d['groups']:
+        for k in ('observed', 'why_it_matters', 'evidence_level', 'possible_mechanism', 'alternative_explanations',
+                  'suggested_intervention', 'risks', 'verification_plan', 'scope'):
+            assert g[k], (g['id'], k)
+
+
+GENERIC = ('consider optimi', 'optimize your', 'optimise your', 'improve efficiency', 'reduce usage', 'reduce token', 'best practice',
+           'be mindful', 'review your', 'monitor usage', 'use fewer tokens', 'be more efficient', 'general advice', 'as needed')
+
+
+def test_action_text_is_specific_not_generic_advice(monkeypatch):
+    for f in _every_rule_findings(monkeypatch):
+        a = f['recommendation']['action']
+        assert not any(p in a.lower() for p in GENERIC), (f['id'], a)
+        assert len(a.split()) >= 8 and a.endswith('.'), (f['id'], a)
+    d = doc_of(busy_snapshot())
+    assert not any(p in g['suggested_intervention'].lower() for g in d['groups'] for p in GENERIC)
+
+
+def test_text_default_shows_groups_and_all_reaches_findings():
+    d = doc_of(busy_snapshot())
+    text, full = op.render(d), op.render(d, show_all=True)
+    assert 'PROBLEM 1' in text and 'PRIORITY' not in text and 'Possible cause' in text
+    assert 'PRIORITY 1' in full and 'PROBLEM' not in full
+    assert len(op.render(d, top=1).split('PROBLEM ')) == 2
+    g = d['groups'][0]
+    assert op.explain(d, g['id']) is g and op.explain(d, d['findings'][0]['id']) is d['findings'][0]
+
+
+def test_every_emitted_rule_has_declared_meta():
+    """finding() looks up cause/alternatives/risk by rule; a rule added without META would crash only when it fires."""
+    import inspect
+    import re
+    # every rule id passed as the first argument of a `finding(` call, including multi-line calls and the R15 helper
+    emitted = set(re.findall(r"finding\(\s*'(R\d+)'", inspect.getsource(op)))
+    declared = {k.split(':')[0] for k in op.META}
+    assert emitted and emitted <= declared, sorted(emitted - declared)
+    assert {'R13', 'R14', 'R15'} <= declared
+
+
+# ---- subscription wording and metrics (no money, no quota claims) --------------------------------------------------
+# EXPECTED (written before the first run):
+#  W  no string emitted by any rule/group/text view claims money saved, a share of an account limit, remaining quota
+#     or a guaranteed effect; a "reduction/saving estimate" string must say "proxy, not billing" or "observed weighted".
+#  P  14 sessions x (150K call: 149K read, 1K write; 135K call: 20K read, 115K write; 100 output each):
+#     input 285K/session; cache_write 116/285 = 0.407; uncached input 116/285 = 0.407 (writes are all of the uncached input);
+#     output share = 2,800 / (14 x 285,000 + 2,800); sessions=14, equal sessions -> top session share 1/14.
+#     Rows with unknown cache fields give None shares, never 0.
+#  U  7 earlier active days at 1,000 weighted/day-ish and 3 window days at 2x -> change_ratio ~ +1.0; with only 2 earlier
+#     active days -> baseline unstated (None) and the text says so. quota is always 'not_observable'.
+
+BANNED = (r'save \$', r'saves \$', r'you will save', r'guarantee', r'free up (your )?quota', r'frees up', r'\$\s?\d',
+          r'\d\s?% of (your|the) (account|plan|subscription|quota|limit)', r'(prevent|avoid|reduce|eliminate)s? (the )?rate.?limit',
+          r'rate.?limit(ing|s)? will', r'remaining (quota|capacity)', r'exact(ly)? (saving|saved|money|cost)')
+FRAMING = re.compile(r'estimated (reduction|saving)|(reduce|reduction)[sd]? (of|by) ', re.I)
+
+
+def strings_of(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield from strings_of(k)
+            yield from strings_of(x)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            yield from strings_of(x)
+
+
+def wording_violations(texts):
+    out = []
+    for s in texts:
+        low = s.lower()
+        denial = 'not visible' in low or 'not observable' in low or 'never' in low or 'no ' in low  # a sentence denying the claim is fine
+        for p in BANNED:
+            if re.search(p, low) and not (denial and p.startswith('remaining')):
+                out.append((p, s[:120]))
+        if FRAMING.search(s) and 'proxy, not billing' not in low and 'observed weighted' not in low:
+            out.append(('estimate without framing', s[:120]))
+    return out
+
+
+def test_wording_guard_over_every_rule_group_and_text_view(monkeypatch):
+    fs = _every_rule_findings(monkeypatch)
+    d = doc_of(busy_snapshot())
+    texts = list(strings_of(fs)) + list(strings_of(d)) + op.render(d, show_all=True).splitlines() + op.render(d).splitlines()
+    for x in fs + d['findings']:
+        texts += op.render_finding(dict(x, priority=1), full=True)
+    for g in d['groups']:
+        texts += op.render_group(g, d, full=True)
+    assert len(texts) > 200
+    assert wording_violations(texts) == []
+    assert wording_violations(['You will save $40 a month.', 'Cuts 12% of your quota.', 'Guaranteed to free up your quota.',
+                               'Estimated reduction of 30%.']) != []  # the guard itself bites
+    assert wording_violations(['Estimated reduction of 30% (observed weighted units, a proxy, not billing).']) == []
+
+
+def test_pressure_breakdown_is_the_findings_own_scope_and_unknown_is_not_zero():
+    rows = []
+    for i in range(14):
+        rows.append(row(f's{i}', 0, T0 + i * 100, 150_000, read=149_000, write=1_000))
+        rows.append(row(f's{i}', 1, T0 + i * 100 + 20, 135_000, read=20_000, write=115_000))
+    d = doc_of(snap(rows=rows))
+    (f,) = [f for f in d['findings'] if f['rule'] == 'R04']
+    p = f['impact']['pressure']
+    assert p['sessions'] == 14 and p['calls'] == 28 and p['input_tokens'] == 14 * 285_000
+    assert p['cache_write_share_of_input'] == round(116 / 285, 4) == p['uncached_input_share_of_input']
+    assert p['output_share_of_tokens'] == round(2_800 / (14 * 285_000 + 2_800), 4) and p['top_session_share_of_weighted'] == round(1 / 14, 4)
+    assert f['impact']['additive'] is False and any('Pressure in these sessions' in x for x in op.render_finding(f))
+    # a route that reports no cache fields: shares unknown, not zero
+    s = snap(rows=[dict(r, cached_input_tokens=None, cache_write_tokens=None) for r in rows])
+    q = op.pressure(s, list(s.by_session))
+    assert q['cache_write_share_of_input'] is None and q['uncached_input_share_of_input'] is None and q['output_share_of_tokens'] > 0
+
+
+def test_usage_context_baseline_is_the_users_own_and_abstains_when_thin():
+    day = 86400
+    win = [row(f'w{i}', 0, NOW - (i + 1) * day, 20_000, read=0, write=0) for i in range(3)]
+    base = lambda n: [row(f'b{i}', 0, NOW - (10 + i) * day, 10_000, read=0, write=0) for i in range(n)]
+    d = doc_of(snap(rows=win, base_rows=base(7)))
+    u = d['usage_context']
+    assert u['active_days'] == 3 and u['baseline']['active_days'] == 7 and u['baseline']['change_ratio'] == pytest.approx(1.0, abs=0.1)
+    assert u['subscription_quota'] == 'not_observable' and 'not visible' in u['note']
+    text = op.render(d)
+    assert 'vs your own 7 earlier active days' in text and 'Subscription quota: not observable' in text and 'proxy, not billing' in text
+    thin = doc_of(snap(rows=win, base_rows=base(2)))
+    assert thin['usage_context']['baseline']['change_ratio'] is None and 'no baseline yet' in op.render(thin)
+    assert doc_of(snap(rows=[]))['usage_context'] is None
+    assert errors(d, SCHEMA) == []

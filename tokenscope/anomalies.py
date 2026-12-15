@@ -27,6 +27,11 @@ DAY_METRICS = (('weighted_units', 'weighted'), ('calls', 'calls'), ('cache_read_
 SESSION_METRICS = (('weighted_units', 'weighted'), ('peak_prompt_tokens', 'peak_prompt_tokens'), ('calls', 'calls'),
                    ('cache_rebuild_rate', 'cache_rebuild_rate'))
 PROJECT_METRICS = (('weighted_units', 'weighted'),)
+# Per-metric consumption floors (raw units). A baseline median under NEAR_ZERO * floor is 'zero/near-zero': no ratio or
+# z-score against it means anything, so a value is new_activity only when it reaches the floor, else it abstains.
+# A high flag against a real baseline also needs an absolute rise >= ABS_FRAC * floor and a relative rise >= REL_MIN.
+FLOORS = {'weighted_units': 5000, 'calls': 10, 'peak_prompt_tokens': 20000, 'cache_rebuild_rate': 0.2}
+NEAR_ZERO, ABS_FRAC, REL_MIN = 0.1, 0.25, 0.5
 RATE_MIN_CALLS = 10  # a rebuild rate over fewer calls is too noisy to score or to be baseline
 
 
@@ -42,26 +47,41 @@ def score(x, base):
     return (med, (x - med) / (MEANAD_K * mean)) if mean else (med, None)
 
 
-def _metric(x, base, threshold, min_baseline, floor=None, log=False):
-    """One metric entry: value, baseline median/size, score, direction, flagged, reason when not scored.
+def _metric(x, base, threshold, min_baseline, floor=None, log=False, self_in_base=False):
+    """One metric entry: value, baseline median/size, score, direction, flagged, reason when not scored, and `state`:
+    insufficient_baseline | new_activity | expected_variability | unexpected_deviation (_days may upgrade to
+    repeated_deviation). floor = consumption floor for the metric (FLOORS), see above.
     log=True scores log1p(value) against log1p(baseline): per-session usage is heavy-tailed (spans orders of magnitude),
     and a raw-scale MAD flags most of the long tail. Value and baseline median stay in raw units."""
     out = dict(value=x, baseline_median=None, baseline_days=len(base), score=None, direction=None, flagged=False,
-               reason=None)
+               reason=None, state='expected_variability')
     if len(base) < min_baseline:
-        out['reason'] = 'not enough history'
+        out.update(reason='not enough history', state='insufficient_baseline')
+        return out
+    med = statistics.median(base)
+    if med <= 0 or (floor and med < NEAR_ZERO * floor):  # zero / near-zero baseline: a ratio or z is meaningless
+        out['baseline_median'] = round(med, 3)
+        rest = sorted(base)
+        if self_in_base:  # sessions: the value is part of its own baseline; leave it out of the comparison
+            rest.remove(x)
+        if floor and x >= floor and x > (1 + REL_MIN) * max(rest, default=0):  # and not a sparse workload's usual peak
+            out.update(direction='high', flagged=True, state='new_activity', reason='new activity: baseline is ~0')
+        else:
+            out['reason'] = 'zero baseline' if med <= 0 else 'near-zero baseline'
         return out
     if log:
         _, s = score(math.log1p(x), [math.log1p(b) for b in base])
-        med = statistics.median(base)
     else:
         med, s = score(x, base)
     out['baseline_median'] = round(med, 3)
     if s is None:
         out['reason'] = 'flat baseline'
         return out
-    out.update(score=round(s, 2), direction='high' if s > 0 else 'low',
-               flagged=abs(s) >= threshold and (floor is None or x >= floor))
+    out.update(score=round(s, 2), direction='high' if s > 0 else 'low', flagged=abs(s) >= threshold)
+    if out['flagged'] and s > 0 and floor and not (x - med >= ABS_FRAC * floor and x >= (1 + REL_MIN) * med):
+        out['flagged'] = False  # statistically far but too small to matter
+    if out['flagged']:
+        out['state'] = 'unexpected_deviation'
     return out
 
 
@@ -154,14 +174,23 @@ def _days(bs, days, start_day, seasonal, threshold, min_baseline, metrics, spars
             if sparse:  # idle (zero) days are counted, never baseline: a weekly-used project is not 'unusual' every week
                 if x == 0:
                     ms[name] = dict(value=0, baseline_median=None, baseline_days=0, score=None, direction=None,
-                                    flagged=False, reason='idle')
+                                    flagged=False, reason='idle', state='expected_variability')
                     continue
                 base = [v for v in base if v > 0]
-            ms[name] = _metric(x, base, threshold, min_baseline)
+            ms[name] = _metric(x, base, threshold, min_baseline, FLOORS.get(name))
             if sparse and ms[name]['reason'] == 'not enough history':
                 ms[name]['reason'] = 'not enough active history'
+        for name, m in ms.items():  # same metric high on the previous scored day too: repeated, not a one-off
+            pm = out_days[-1]['metrics'].get(name) if out_days and out_days[-1]['day'] == _prev(b['day']) else None
+            if pm and m.get('state') == 'unexpected_deviation' and m['direction'] == 'high' and pm.get('flagged') \
+                    and pm.get('direction') == 'high':
+                m['state'] = 'repeated_deviation'
         out_days.append(dict(day=b['day'], metrics=ms))
     return out_days, uncovered, unknown_days, partial, priors
+
+
+def _prev(day):
+    return (datetime.date.fromisoformat(day) - datetime.timedelta(days=1)).isoformat()
 
 
 def _stats(tasks):
@@ -232,7 +261,8 @@ def _projects(rows, meta, now, days, mult, local, covered_from, seasonal, thresh
 def _alerts(d):
     """High flags only, in report order: days, sessions, projects."""
     def one(scope, key, name, m):
-        return dict(scope=scope, key=key, metric=name, value=m['value'], baseline_median=m['baseline_median'], score=m['score'])
+        return dict(scope=scope, key=key, metric=name, value=m['value'], baseline_median=m['baseline_median'], score=m['score'],
+                    state=m['state'])
     hi = lambda m: m['flagged'] and m['direction'] == 'high'
     return ([one('day', x['day'], n, m) for x in d['days'] for n, m in x['metrics'].items() if hi(m)]
             + [one('session', s['session'], n, m) for s in d['sessions'] for n, m in s['metrics'].items() if hi(m)]
@@ -286,11 +316,15 @@ def report(rows, meta, now, days=BASELINE_DAYS, multipliers=None, local=False, *
                 continue
             base = [o[key] for o in srep if o[key] is not None]
             if key == 'cache_rebuild_rate':  # bounded 0..1: raw scale; flag only with STORM_MIN rebuilds or more
-                m = _metric(s[key], base, threshold, min_baseline)
+                m = _metric(s[key], base, threshold, min_baseline, FLOORS.get(name), self_in_base=True)
                 m['flagged'] = m['flagged'] and s['cache_rebuilds'] >= STORM_MIN
+                if not m['flagged'] and m['state'] in ('unexpected_deviation', 'new_activity'):
+                    m['state'] = 'expected_variability'
+                    if m['direction'] == 'high' and m['score'] is None:
+                        m['direction'] = None
                 m['cache_rebuilds'] = s['cache_rebuilds']
             else:
-                m = _metric(s[key], base, threshold, min_baseline, log=True)
+                m = _metric(s[key], base, threshold, min_baseline, FLOORS.get(name), log=True, self_in_base=True)
             metrics[name] = m
         unscored += not any(m['score'] is not None for m in metrics.values())
         if any(m['flagged'] and m['direction'] == 'high' for m in metrics.values()):
@@ -315,7 +349,9 @@ def report(rows, meta, now, days=BASELINE_DAYS, multipliers=None, local=False, *
                         'metrics_not_scored': reasons, 'days_flagged': sum(any(m['flagged'] for m in d['metrics'].values())
                                                                            for d in out_days),
                         'sessions_considered': len(recent), 'sessions_unscored': unscored,
-                        'sessions_flagged': len(out_sessions)},
+                        'sessions_flagged': len(out_sessions),
+                        'states': {k: sum(m['state'] == k for m in scored if 'state' in m)
+                                   for k in sorted({m['state'] for m in scored if 'state' in m})}},
             'notes': ['unusual compared with your recent baseline; descriptive, not a cause',
                       'today is partial and not scored', 'weighted units are a proxy, not billing',
                       'cache-read share covers calls that reported cache fields']}
@@ -345,6 +381,9 @@ def _val(name, v):
 
 
 def _line(who, name, m):
+    if m['state'] == 'new_activity':
+        return (f"{who}  {name.replace('_', ' ')} {_val(name, m['value'])} is new activity: baseline is about zero "
+                f"(median {_val(name, m['baseline_median'])}, {m['baseline_days']} baseline values); not scored as an outlier")
     return (f"{who}  {name.replace('_', ' ')} {_val(name, m['value'])} is {m['direction']}: unusual compared with your "
             f"recent baseline (median {_val(name, m['baseline_median'])}, score {m['score']:+.2f}, "
             f"{m['baseline_days']} baseline values)")

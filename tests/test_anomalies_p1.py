@@ -116,7 +116,7 @@ def test_alerts_list_high_only_in_stable_order(tmp_path):
     assert keys[0][0] == 'day' and keys[-1] == ('project', f'alpha@{iso(1)}') and keys == sorted(
         keys, key=lambda k: ['day', 'session', 'project'].index(k[0]))
     a = d['alerts'][-1]
-    assert set(a) == {'scope', 'key', 'metric', 'value', 'baseline_median', 'score'} and a['metric'] == 'weighted_units'
+    assert set(a) == {'scope', 'key', 'metric', 'value', 'baseline_median', 'score', 'state'} and a['metric'] == 'weighted_units'
     assert a['score'] > 3.5 and a['value'] > a['baseline_median']
     assert not [a for a in rep(project_home(tmp_path / 'q', spikes=()), by_project=True)['alerts'] if a['scope'] == 'project']
 
