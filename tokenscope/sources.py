@@ -86,7 +86,7 @@ def _load_requests(home, only=None, since=None, columns=None):
                     have = {h.lower() for h in have}
                     if have and not set(columns) <= have:  # no table at all: the query below fails and the ledger is skipped
                         raise ValueError(f"ledger of profile {name} lacks column(s): {', '.join(sorted(set(columns) - have))}")
-                q = f"SELECT {sel} FROM requests WHERE outcome = 'success' AND started_at IS NOT NULL" + (
+                q = f"SELECT {sel} FROM requests WHERE outcome = 'success' AND typeof(started_at) IN ('integer', 'real')" + (
                     ' AND started_at >= ?' if since is not None else '')
                 rows += [dict(r, profile=name) for r in db.execute(q, (since,) if since is not None else ())]
         except (OSError, sqlite3.Error):
@@ -105,7 +105,7 @@ def load_latency_rows(home, only=None, since=None):
             with reader(d / 'tokenscope' / 'ledger.sqlite3') as db:
                 if db is None:
                     continue
-                where = " WHERE r.kind = 'main' AND r.started_at IS NOT NULL" + (
+                where = " WHERE r.kind = 'main' AND typeof(r.started_at) IN ('integer', 'real')" + (
                     ' AND r.started_at >= ?' if since is not None else '')
                 timed = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'request_timing'").fetchone()
                 q = ('SELECT r.*, t.event_id IS NOT NULL AS timed, t.first_chunk_at, t.finish_reason FROM requests r '

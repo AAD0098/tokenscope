@@ -456,7 +456,7 @@ def _version():
     return 'unknown'
 
 
-def main(argv=None):
+def build_parser():
     parser = argparse.ArgumentParser(prog='tokenscope')
     parser.add_argument('--db', type=Path, help='override profile ledger path')
     parser.add_argument('--version', action='version', version=f'tokenscope {_version()}')
@@ -564,6 +564,8 @@ def main(argv=None):
     op.add_argument('--multipliers', type=_num_map, default={}, help='JSON model-substring multipliers, e.g. {"opus": 1.67}')
     op.add_argument('--json', action='store_true', help='tokenscope.recommendations.v1 JSON (schemas/recommendations.json)')
     op.add_argument('--profile', action='append', help='only these profiles (default: all)')
+    op.add_argument('--project', metavar='NAME', help='only this project (a directory base name, as `tokenscope projects` lists it); '
+                                                       'work whose project is not recorded is reported as unallocated, never assigned')
     op.add_argument('--source', choices=('hermes', 'claude-code', 'all'), default='hermes',
                     help='tool results from Hermes state.db (default), Claude Code transcripts, or both')
     op.add_argument('--claude-dir', type=Path, help='Claude Code transcripts (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
@@ -818,6 +820,11 @@ def main(argv=None):
         pc.add_argument(f'--{flag}', type=int, default=default, help='pinned Hermes value (default %(default)s)')
     pc.add_argument('--daily-limit', type=int, default=720, help='operator daily stop on attempt_upper_bound (default %(default)s)')
     pc.add_argument('--window-limit', type=int, default=180, help='operator 5-minute stop on k x message rows (default %(default)s)')
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == 'experiment' and args.store is None:
         from . import experiment

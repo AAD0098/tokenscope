@@ -1,0 +1,440 @@
+{
+ "home": "demo100k",
+ "days": 7,
+ "samples": 5,
+ "python": "3.14.9",
+ "platform": "Windows-11-10.0.26300-SP0",
+ "cpu_count": 24,
+ "engines": {
+  "C:/tmp/tsbench-rec-base": {
+   "repo": "C:/tmp/tsbench-rec-base",
+   "ok": 5,
+   "errors": [],
+   "raw": [
+    {
+     "repo": "C:/tmp/tsbench-rec-base",
+     "import_mb": 31.3,
+     "load_s": 1.8315,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.4,
+     "rules_s": 0.0223,
+     "rule_errors": 0,
+     "build_s": 0.0221,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.0007,
+      "r02": 0.0004,
+      "r03": 0.0003,
+      "r04": 0.0003,
+      "r05": 0.0002,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0201,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0
+     },
+     "findings": 8,
+     "groups": 0,
+     "rule_errors_in_build": 0,
+     "json_bytes": 18295,
+     "peak_mb": 130.4
+    },
+    {
+     "repo": "C:/tmp/tsbench-rec-base",
+     "import_mb": 31.4,
+     "load_s": 1.897,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.6,
+     "rules_s": 0.022,
+     "rule_errors": 0,
+     "build_s": 0.0232,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.0009,
+      "r02": 0.0004,
+      "r03": 0.0003,
+      "r04": 0.0003,
+      "r05": 0.0003,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0196,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0
+     },
+     "findings": 8,
+     "groups": 0,
+     "rule_errors_in_build": 0,
+     "json_bytes": 18295,
+     "peak_mb": 130.6
+    },
+    {
+     "repo": "C:/tmp/tsbench-rec-base",
+     "import_mb": 31.4,
+     "load_s": 1.8509,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.6,
+     "rules_s": 0.022,
+     "rule_errors": 0,
+     "build_s": 0.0221,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.0008,
+      "r02": 0.0004,
+      "r03": 0.0003,
+      "r04": 0.0003,
+      "r05": 0.0002,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0198,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0
+     },
+     "findings": 8,
+     "groups": 0,
+     "rule_errors_in_build": 0,
+     "json_bytes": 18295,
+     "peak_mb": 130.6
+    },
+    {
+     "repo": "C:/tmp/tsbench-rec-base",
+     "import_mb": 31.2,
+     "load_s": 1.8331,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.2,
+     "rules_s": 0.0216,
+     "rule_errors": 0,
+     "build_s": 0.0212,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.0008,
+      "r02": 0.0004,
+      "r03": 0.0003,
+      "r04": 0.0003,
+      "r05": 0.0002,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0194,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0
+     },
+     "findings": 8,
+     "groups": 0,
+     "rule_errors_in_build": 0,
+     "json_bytes": 18295,
+     "peak_mb": 130.2
+    },
+    {
+     "repo": "C:/tmp/tsbench-rec-base",
+     "import_mb": 31.3,
+     "load_s": 1.859,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.2,
+     "rules_s": 0.0225,
+     "rule_errors": 0,
+     "build_s": 0.0223,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.0008,
+      "r02": 0.0005,
+      "r03": 0.0003,
+      "r04": 0.0003,
+      "r05": 0.0002,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0202,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0
+     },
+     "findings": 8,
+     "groups": 0,
+     "rule_errors_in_build": 0,
+     "json_bytes": 18295,
+     "peak_mb": 130.2
+    }
+   ],
+   "load_s": {
+    "median": 1.8509,
+    "range": [
+     1.8315,
+     1.897
+    ]
+   },
+   "rules_s": {
+    "median": 0.022,
+    "range": [
+     0.0216,
+     0.0225
+    ]
+   },
+   "build_s": {
+    "median": 0.0221,
+    "range": [
+     0.0212,
+     0.0232
+    ]
+   },
+   "peak_mb": {
+    "median": 130.4,
+    "range": [
+     130.2,
+     130.6
+    ]
+   },
+   "import_mb": {
+    "median": 31.3,
+    "range": [
+     31.2,
+     31.4
+    ]
+   },
+   "peak_after_load_mb": {
+    "median": 130.4,
+    "range": [
+     130.2,
+     130.6
+    ]
+   },
+   "rows": 1070,
+   "all_rows": 5772,
+   "results": 1379,
+   "findings": 8,
+   "groups": 0,
+   "connects_during_rules_and_build": 0
+  },
+  "C:/Users/jpdal/source/repos/tokenscope-wt-adv": {
+   "repo": "C:/Users/jpdal/source/repos/tokenscope-wt-adv",
+   "ok": 5,
+   "errors": [],
+   "raw": [
+    {
+     "repo": "C:/Users/jpdal/source/repos/tokenscope-wt-adv",
+     "import_mb": 31.5,
+     "load_s": 1.8292,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.7,
+     "rules_s": 0.0371,
+     "rule_errors": 0,
+     "build_s": 0.0396,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.0056,
+      "r02": 0.0014,
+      "r03": 0.0013,
+      "r04": 0.0003,
+      "r05": 0.0003,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0247,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0,
+      "r13": 0.0023,
+      "r15": 0.001
+     },
+     "findings": 7,
+     "groups": 4,
+     "rule_errors_in_build": 0,
+     "json_bytes": 29558,
+     "peak_mb": 130.7
+    },
+    {
+     "repo": "C:/Users/jpdal/source/repos/tokenscope-wt-adv",
+     "import_mb": 31.6,
+     "load_s": 1.8407,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.6,
+     "rules_s": 0.0303,
+     "rule_errors": 0,
+     "build_s": 0.0322,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.0045,
+      "r02": 0.0012,
+      "r03": 0.0012,
+      "r04": 0.0003,
+      "r05": 0.0002,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0199,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0,
+      "r13": 0.002,
+      "r15": 0.0008
+     },
+     "findings": 7,
+     "groups": 4,
+     "rule_errors_in_build": 0,
+     "json_bytes": 29558,
+     "peak_mb": 130.6
+    },
+    {
+     "repo": "C:/Users/jpdal/source/repos/tokenscope-wt-adv",
+     "import_mb": 31.4,
+     "load_s": 1.8651,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.0,
+     "rules_s": 0.0337,
+     "rule_errors": 0,
+     "build_s": 0.036,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.0054,
+      "r02": 0.0012,
+      "r03": 0.0014,
+      "r04": 0.0004,
+      "r05": 0.0003,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0215,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0,
+      "r13": 0.0023,
+      "r15": 0.0008
+     },
+     "findings": 7,
+     "groups": 4,
+     "rule_errors_in_build": 0,
+     "json_bytes": 29558,
+     "peak_mb": 130.0
+    },
+    {
+     "repo": "C:/Users/jpdal/source/repos/tokenscope-wt-adv",
+     "import_mb": 31.7,
+     "load_s": 1.8734,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.5,
+     "rules_s": 0.0318,
+     "rule_errors": 0,
+     "build_s": 0.0358,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.0048,
+      "r02": 0.0012,
+      "r03": 0.0012,
+      "r04": 0.0003,
+      "r05": 0.0002,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0208,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0,
+      "r13": 0.0023,
+      "r15": 0.0008
+     },
+     "findings": 7,
+     "groups": 4,
+     "rule_errors_in_build": 0,
+     "json_bytes": 29558,
+     "peak_mb": 130.5
+    },
+    {
+     "repo": "C:/Users/jpdal/source/repos/tokenscope-wt-adv",
+     "import_mb": 31.6,
+     "load_s": 1.8741,
+     "rows": 1070,
+     "all_rows": 5772,
+     "results": 1379,
+     "peak_after_load_mb": 130.3,
+     "rules_s": 0.0308,
+     "rule_errors": 0,
+     "build_s": 0.033,
+     "connects_during_rules_and_build": 0,
+     "per_rule_s": {
+      "r01": 0.005,
+      "r02": 0.0012,
+      "r03": 0.0013,
+      "r04": 0.0003,
+      "r05": 0.0002,
+      "r06": 0.0001,
+      "r07": 0.0001,
+      "r08": 0.0198,
+      "r09": 0.0,
+      "r10": 0.0,
+      "r12": 0.0,
+      "r13": 0.0021,
+      "r15": 0.0008
+     },
+     "findings": 7,
+     "groups": 4,
+     "rule_errors_in_build": 0,
+     "json_bytes": 29558,
+     "peak_mb": 130.3
+    }
+   ],
+   "load_s": {
+    "median": 1.8651,
+    "range": [
+     1.8292,
+     1.8741
+    ]
+   },
+   "rules_s": {
+    "median": 0.0318,
+    "range": [
+     0.0303,
+     0.0371
+    ]
+   },
+   "build_s": {
+    "median": 0.0358,
+    "range": [
+     0.0322,
+     0.0396
+    ]
+   },
+   "peak_mb": {
+    "median": 130.5,
+    "range": [
+     130.0,
+     130.7
+    ]
+   },
+   "import_mb": {
+    "median": 31.6,
+    "range": [
+     31.4,
+     31.7
+    ]
+   },
+   "peak_after_load_mb": {
+    "median": 130.5,
+    "range": [
+     130.0,
+     130.7
+    ]
+   },
+   "rows": 1070,
+   "all_rows": 5772,
+   "results": 1379,
+   "findings": 7,
+   "groups": 4,
+   "connects_during_rules_and_build": 0
+  }
+ }
+}
