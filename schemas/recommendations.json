@@ -62,6 +62,34 @@
         "additionalProperties": { "type": ["string", "integer"] }
       }
     },
+    "project": {
+      "description": "Present only with `--project`. Additive within v1. How the window's calls were attributed to projects; work with no recorded project is `unallocated` and never assigned. Labels are directory base names, never paths.",
+      "type": "object",
+      "required": ["requested", "status", "attribution_sessions", "unallocated", "projects"],
+      "properties": {
+        "requested": { "type": "string" },
+        "status": { "enum": ["ok", "not_found", "attribution_unavailable"] },
+        "attribution_sessions": {
+          "type": "object",
+          "required": ["explicit", "inferred", "unavailable"],
+          "properties": { "explicit": { "type": "integer" }, "inferred": { "type": "integer" }, "unavailable": { "type": "integer" } }
+        },
+        "unallocated": {
+          "type": "object",
+          "required": ["calls", "share_of_calls"],
+          "properties": { "calls": { "type": "integer" }, "share_of_calls": { "type": ["number", "null"] }, "note": { "type": "string" } }
+        },
+        "attribution_note": { "type": "string" },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["project", "attribution", "sessions", "calls"],
+            "properties": { "project": { "type": "string" }, "attribution": { "enum": ["explicit", "inferred"] }, "sessions": { "type": "integer" }, "calls": { "type": "integer" } }
+          }
+        }
+      }
+    },
     "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
     "conclusion": { "enum": ["recommendations", "observations_only", "no_supported_recommendation", "no_data"] },
     "rule_errors": {
@@ -81,7 +109,8 @@
         "priority": { "type": "integer", "minimum": 1 },
         "category": {
           "enum": ["tool_output", "repeated_reads", "context_growth", "cache_rebuilds", "model_allocation", "delegation", "failures",
-                   "anomalies", "budget_pressure", "quality_adjusted", "semantic_cache", "context_compression"]
+                   "anomalies", "budget_pressure", "quality_adjusted", "semantic_cache", "context_compression", "latency", "project",
+                   "tool_candidates"]
         },
         "title": { "type": "string" },
         "status": { "enum": ["verified", "investigate", "experiment", "observation", "collect_evidence"] },
@@ -92,7 +121,7 @@
           "description": "Names only (tool, profile, model, association); never paths or raw session ids.",
           "properties": { "source": { "type": "string" } }
         },
-        "observation": { "type": "object", "description": "Rule-specific supporting metrics and sample sizes; unknown values are null. R03 (additive, within v1): `triggers` {pressure_uncached, growth_rewrites, configured_threshold_only} session counts, `capacity_sources` {explicit, recorded, unknown} session counts, `trigger_basis`, and per top session `triggers`, `peak_pressure` (input/capacity, null when capacity unknown), `uncached_share`, `growth_per_call`, `rebuilds`, `rebuild_rate`, `cache_write_tokens`, `capacity_sources`." },
+        "observation": { "type": "object", "description": "Rule-specific supporting metrics and sample sizes; unknown values are null. R03 (additive, within v1): `triggers` {pressure_uncached, growth_rewrites, configured_threshold_only} session counts, `capacity_sources` {explicit, recorded, unknown} session counts, `trigger_basis`, and per top session `triggers`, `peak_pressure` (input/capacity, null when capacity unknown), `uncached_share`, `growth_per_call`, `rebuilds`, `rebuild_rate`, `cache_write_tokens`, `capacity_sources`. R01/R15 (additive): `exposure_split` {cache_read_tokens, cache_write_tokens, uncached_tokens, unattributed_tokens, basis}, `compaction`, `attribution_impossible`. R02 (additive): `identical_size_no_command_between`, `identical_size_after_shell_command`, `after_write_or_edit_tool_excluded`, `order_unknown_excluded`, `repeated_discovery_same_size`. R13: `groups` (comparable source/model/prompt-size/cache groups; `output_tokens_per_s.basis` is `decode_interval` or `broader_total_duration_proxy`), `availability`. R14: project comparison fields." },
         "impact": {
           "type": "object",
           "required": ["metric", "value", "qualifier", "basis", "additive"],
