@@ -125,7 +125,7 @@ class Snapshot:
         self.mult = {**(cfg.get('multipliers') or {}), **(multipliers or {})}
         self.route_limits = cfg.get('routes') or {}
         base_since = self.since - (anomalies.BASELINE_DAYS + 2) * 86400
-        self.all_rows = sources.load_requests(self.home, self.only, base_since)  # anomalies need the baseline days
+        self.all_rows = [_sane(r) for r in sources.load_requests(self.home, self.only, base_since)]  # anomalies need the baseline days
         self.rows = [r for r in self.all_rows if r['started_at'] >= self.since]
         self.meta = sources.load_sessions(self.home)
         self.results = list(sources.load_tool_results(self.home, self.only, self.since)) if source in ('hermes', 'all') else []
@@ -133,7 +133,7 @@ class Snapshot:
         if source in ('claude-code', 'all') and (not self.only or profile.CLAUDE_AGENT in self.only):
             from . import claudecode
             self.results += claudecode.load_tool_results(claudecode.default_dir(claude_dir), self.since)
-        self.latency_rows = sources.load_latency_rows(self.home, self.only, self.since)  # one read: failed calls and R13 timing
+        self.latency_rows = [_sane(r) for r in sources.load_latency_rows(self.home, self.only, self.since)]  # one read: failed calls and R13 timing
         self.failed = [r for r in self.latency_rows if r['outcome'] != 'success']
         self.start = sources.ledger_start(self.home, self.only)
         self.limits = summary.limits(self.home)
@@ -152,6 +152,7 @@ class Snapshot:
     def of(cls, *, rows=(), meta=None, results=(), failed=(), tasks=(), experiments=(), days=7, now=None, start=None,
            source='hermes', mult=None, route_limits=None, limits=None, base_rows=(), caps=None, latency_rows=None):
         """A snapshot from in-memory data (tests, future adapters): same derived fields as a ledger read."""
+        rows, base_rows = [_sane(r) for r in rows], [_sane(r) for r in base_rows]
         s = cls.__new__(cls)
         s.home, s.days, s.source, s.only = Path('.'), _bound_days(days), source, None
         days = s.days
@@ -160,7 +161,7 @@ class Snapshot:
         s.rows = [r for r in rows if r['started_at'] >= s.since]
         s.all_rows = list(base_rows) + list(rows)
         s.meta, s.results, s.failed = meta or {}, list(results), list(failed)
-        s.latency_rows = list(latency_rows) if latency_rows is not None else [r for r in s.rows if r['kind'] == 'main'] + s.failed
+        s.latency_rows = [_sane(r) if isinstance(r, dict) else r for r in latency_rows] if latency_rows is not None else [r for r in s.rows if r['kind'] == 'main'] + s.failed
         s.hermes_results = len(s.results)
         s.start = start if start is not None else min((r['started_at'] for r in s.all_rows), default=None)
         s.limits = limits or dict(cap=summary.CAP, soon=summary.SOON, now=summary.NOW)
@@ -219,6 +220,24 @@ class Snapshot:
         v.latency_rows = [r for r in self.latency_rows if mine(r.get('session_id'))]
         v._derive()
         return v
+
+
+_TOKEN_FIELDS = ('input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_tokens', 'reasoning_tokens')
+_MAX_TOKENS = 2 ** 53  # beyond this a float no longer holds an exact integer count
+
+
+def _sane(r):
+    """A ledger value that is not a finite, non-negative number (text, NaN, inf, negative) is unknown (None): never 0,
+    never a negative count, never a crash. Usage unknown => the row has no weighted value."""
+    fix = {}
+    for k in _TOKEN_FIELDS:
+        v = r.get(k)
+        if v is not None and not (type(v) is int and 0 <= v <= _MAX_TOKENS):
+            fix[k] = int(v) if type(v) is float and math.isfinite(v) and v.is_integer() and 0 <= v <= _MAX_TOKENS else None
+    e = r.get('ended_at')
+    if e is not None and not (type(e) in (int, float) and math.isfinite(e)):
+        fix['ended_at'] = None
+    return dict(r, **fix) if fix else r
 
 
 def _valid_result(r):
