@@ -18,12 +18,14 @@ from test_v2 import NOW, call, make_home
 def api(tmp_path, monkeypatch):
     home = make_home(tmp_path)
     hc = types.ModuleType("hermes_constants")
-    hc.get_hermes_home = lambda: home
+    holder = {"home": home}
+    hc.get_hermes_home = lambda: holder["home"]
     monkeypatch.setitem(sys.modules, "hermes_constants", hc)
     spec = importlib.util.spec_from_file_location("ts_plugin_api_v2", DASHBOARD / "plugin_api.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.home = home
+    mod.switch = lambda name: holder.update(home=home if name == "default" else home / "profiles" / name)  # the host changes profile
     return mod
 
 
@@ -41,8 +43,9 @@ def test_overview(combined):
     assert r["status"] == "ok" and r["label"] == "proxy, not billing"
     assert r["today"]["calls"] == 4 and r["week"]["calls"] == 4
     assert {"weighted", "change_pct", "by_model", "by_profile", "by_project"} <= set(r["today"])
-    assert api.get_overview(profile="coder")["today"]["calls"] == 2
     assert api.get_overview()["today"]["calls"] == 2  # default: this profile only
+    api.switch("coder")
+    assert api.get_overview(profile="coder")["today"]["calls"] == 2 and api.get_overview(profile="default")["status"] == "error"
     projects = r["today"]["by_project"]  # same [name, percent] shape as by_model / by_profile
     assert projects and all(isinstance(n, str) and isinstance(v, int) and 0 <= v <= 100 for n, v in projects)
 
@@ -73,6 +76,7 @@ def test_context_per_profile_main_first_and_sid8_only(combined):
     assert all(re.fullmatch(r"[0-9a-f]{8}", c["session"]) for c in r["chats"])
     assert not any(raw in text for raw in ('"hub"', '"kid"', '"solo"'))
     assert api.get_context(profile="default")["context_tokens"] == 50_000
+    api.switch("coder")
     assert [c["profile"] for c in api.get_context(profile="coder")["chats"]] == ["coder"]
 
 

@@ -98,12 +98,19 @@ def test_session_metadata_comes_only_from_the_active_profile(world):
 def test_named_other_profile_is_refused_unless_the_host_authorized_it(world, monkeypatch):
     api = world
     refused = {"status": "error", "issues": ["unknown profile"]}
-    for kw in ({"profile": B}, {"profile": B, "all_profiles": True}, {"profile": "default"}, {"profile": "ghost", "all_profiles": True}):
-        assert api.get_overview(**kw) == refused and api.get_sessions(**kw) == refused  # same answer for a real and a made-up name
-    monkeypatch.setenv(api.COMBINED_ENV, B)
-    r = api.get_overview(profile=B)
-    assert r["scope"]["profile"] == B and r["week"]["calls"] == 4
-    assert api.get_overview(profile="default") == refused  # only what the host listed
+    bad = ("../x", "*", "al\x00pha", "ALPHA", "")
+    for env in (None, "", "*", B, f"{A},{B}", "ghost"):  # an allow-list never turns profile= into a way to reach another profile
+        if env is None:
+            monkeypatch.delenv(api.COMBINED_ENV, raising=False)
+        else:
+            monkeypatch.setenv(api.COMBINED_ENV, env)
+        for kw in ({"profile": B}, {"profile": B, "all_profiles": True}, {"profile": "default"}, {"profile": "ghost", "all_profiles": True}):
+            r = api.get_overview(**kw)
+            assert r == refused and api.get_sessions(**kw) == refused  # byte-identical for a real and a made-up name
+        for name in bad[:4]:
+            assert api.get_overview(profile=name) == refused
+        assert api.get_overview(profile=A)["scope"]["profile"] == A
+        assert api.get_overview(profile="")["scope"]["profile"] == A
 
 
 def test_combined_is_a_separate_explicit_choice_that_needs_host_authorization(world, monkeypatch):
@@ -115,11 +122,15 @@ def test_combined_is_a_separate_explicit_choice_that_needs_host_authorization(wo
     monkeypatch.setenv(api.COMBINED_ENV, f"{B},ghost")
     r = api.get_overview(scope="combined")
     assert r["scope"] == {"mode": "combined", "profile": None, "profiles": [A, B], "combined_available": True}  # 'ghost' and 'default' are not in it
-    assert r["week"]["calls"] == 3 + 1 + 4
+    assert r["week"]["calls"] == 3 + 1 + 4  # profile=A + scope=combined: the profile wins, see below
+    assert api.get_overview(profile=A, scope="combined")["scope"]["mode"] == "profile"
     assert "beta-proj" in _text(api.get_overview(scope="combined")) and "default-proj" not in _text(_all(api, scope="combined"))
     assert api.get_overview()["scope"]["mode"] == "profile" and api.get_overview()["week"]["calls"] == 4  # default unchanged
     monkeypatch.setenv(api.COMBINED_ENV, "*")
     assert api.get_overview(scope="combined")["scope"]["profiles"] == [A, "beta", "default"]
+    for env in ("", "ghost", A):  # unset-like, a stale name, only the active profile: no combined view, and none advertised
+        monkeypatch.setenv(api.COMBINED_ENV, env)
+        assert api.get_overview(scope="combined")["status"] == "error" and api.get_overview()["scope"]["combined_available"] is False
 
 
 def test_switching_profiles_never_serves_the_previous_profiles_report(world):

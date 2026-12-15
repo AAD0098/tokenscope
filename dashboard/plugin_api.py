@@ -321,9 +321,9 @@ COMBINED_ENV = "TOKENSCOPE_COMBINED_PROFILES"  # host-set, never from a request:
 
 
 def _active_profile():
-    """The profile this host process serves: its home's folder name under profiles/, else 'default'."""
+    """The one profile this host process serves: its home's folder name under profiles/, else 'default'."""
     h = get_hermes_home()
-    return h.name if h.parent.name == "profiles" else "default"
+    return h.name if h.parent.name.lower() == "profiles" else "default"
 
 
 def _authorized_extra(known, active):
@@ -337,15 +337,16 @@ def _authorized_extra(known, active):
 
 
 def _resolve_scope(sources, root, profile, scope):
-    """-> (only, scope payload) or (None, error text). Default and ``profile=`` stay inside one profile: the active
-    one, or another only if the host authorized it. ``scope=combined`` is a separate explicit choice and needs that
-    same host authorization; naming a profile always wins over it. ``all=1`` is not read here at all."""
+    """-> (only, scope payload) or (None, error text). Default and ``profile=`` mean the active profile and nothing
+    else; ``profile=`` naming any other profile is refused, whether or not it exists or the host listed it. Foreign data
+    comes only through ``scope=combined``, a separate explicit choice that needs the host's allow-list; naming the
+    active profile always wins over it. ``all=1`` is not read here at all."""
     known = {n for n, _ in sources.profile_dirs(root)}
     active = _active_profile()
     extra = _authorized_extra(known, active)
     avail = bool(extra)
     if profile:
-        if profile != active and profile not in extra:  # same answer for unknown and unauthorized: no name is confirmed
+        if profile != active:  # same answer for unknown and foreign: no name is confirmed
             return None, "unknown profile"
         return [profile], {"mode": "profile", "profile": profile, "combined_available": avail}
     if scope == "combined":

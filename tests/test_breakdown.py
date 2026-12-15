@@ -179,7 +179,7 @@ def test_dashboard_routes(api, monkeypatch):
     assert sum(x['calls'] for x in m['models']) == 4 and m['days'] == 7
     assert len(s['sessions']) == 3 and not any(r in json.dumps(s) for r in ('"hub"', '"kid"', '"solo"'))
     assert t['days'] == 14 and len(t['buckets']) == 14 and sum(b['calls'] for b in t['buckets'] if b['covered']) == 4
-    assert sum(x['calls'] for x in api.get_models(profile='coder')['models']) == 2
+    assert api.get_models(profile='coder')['status'] == 'error'  # a foreign profile is only reachable through scope=combined
     assert api.get_trend(days=3, scope='combined')['days'] == 3 and api.get_models(profile='nope')['status'] == 'error'
 
 
