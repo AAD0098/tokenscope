@@ -7,7 +7,7 @@ import pytest
 
 from tokenscope import modelcaps
 from tokenscope import optimise as op
-from test_optimise import NOW, SCHEMA, T0, errors, row, snap
+from test_optimise import SCHEMA, T0, errors, row, snap
 
 K = 1000
 

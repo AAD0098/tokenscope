@@ -30,7 +30,7 @@ import pytest
 
 from tokenscope import cli, outcomes
 from tokenscope import optimise as op
-from tests.test_optimise import NOW, T0, doc_of, errors, row, snap, SCHEMA
+from tests.test_optimise import T0, doc_of, errors, row, snap, SCHEMA
 
 
 def stratum(name, n, prompts, passed=lambda i: True, project='alpha', profile='coder', model='m', labels=None, known=True,
@@ -201,7 +201,7 @@ def _check_command(parser, command):
     assert not re.search(r'[\'"$&|;<>`\\]', bare), f'shell-unsafe characters: {command}'  # Windows cmd/PowerShell and POSIX safe
     argv = shlex.split(bare)[1:]
     try:
-        ns = parser.parse_args(argv)
+        parser.parse_args(argv)
     except SystemExit as e:
         assert e.code == 0, f'{command}: rejected by the CLI parser'  # --help exits 0
         return argv

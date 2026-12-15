@@ -39,15 +39,11 @@ Collect-evidence findings R05/R10 (no outcomes recorded) are allowed everywhere 
  24 corrupt / malformed data          doc valid, no rule_errors, no crash; unknown stays unknown   treating bad values as 0 / valid usage
 """
 
-import copy
 import json
-import math
 import random
 import sqlite3
 import time
-from pathlib import Path
 
-import pytest
 
 from test_optimise import NOW, SCHEMA, T0, errors, fx, groups_of, result, row, snap
 from test_rec_intel_tools import meta_for, project_rows, reads

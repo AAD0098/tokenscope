@@ -15,7 +15,7 @@ import pytest
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 
 import test_rec_accuracy as acc
-from tokenscope import anomalies, attrib, diagnose, modelcaps
+from tokenscope import anomalies, modelcaps
 from tokenscope import optimise as op
 
 TOKENS = ('input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_tokens')
