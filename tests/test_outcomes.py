@@ -241,3 +241,32 @@ def test_junit_rejects_other_encodings_and_expat_guard(tmp_path, monkeypatch):
         f.write_text(body)
         with pytest.raises(outcomes.InputError, match='DOCTYPE'):
             outcomes.parse_file(f)
+
+
+def _os_error_clock(monkeypatch):
+    """Windows raises OSError [Errno 22] for times before 1970 or past year 9999; force it on every OS."""
+    def timestamp():
+        raise OSError(22, 'Invalid argument')
+
+    class Dt:
+        @staticmethod
+        def fromisoformat(s):
+            return type('Parsed', (), {'timestamp': staticmethod(timestamp)})()
+    monkeypatch.setattr(outcomes, 'datetime', type('M', (), {'datetime': Dt}))
+
+
+def test_ts_os_error_from_the_platform_clock_is_a_bad_time(monkeypatch):
+    _os_error_clock(monkeypatch)
+    with pytest.raises(ValueError, match='bad time'):
+        outcomes._ts('1960-01-01T00:00:00')
+
+
+def test_pre_epoch_recorded_time_is_an_input_error_not_a_crash(tmp_path, monkeypatch):
+    _os_error_clock(monkeypatch)
+    p = outcomes.store_path(tmp_path)
+    p.parent.mkdir(parents=True)
+    p.write_text('{"id":"a","passed":true,"started_at":"1960-01-01T00:00:00","ended_at":"1960-01-02T00:00:00"}\n', encoding='utf-8')
+    with pytest.raises(outcomes.InputError, match='line 1'):
+        outcomes.load_store(tmp_path)
+    with pytest.raises(ValueError, match='bad --start/--end'):
+        outcomes.record_outcome(tmp_path, 'b', True, start='1960-01-01', end='1960-01-02')

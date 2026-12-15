@@ -65,10 +65,10 @@ ledger + state.db + tool results + outcomes + compression experiments   (read on
 | R06 | `delegation` | >= 5 child sessions carrying >= 25% of weighted units | observed (overhead, not waste) | state.db `parent_session_id` |
 | R07 | `failures` | >= 10 failed calls and >= 2% of main calls, or >= 5 failed verified tasks | observed | latency rows (`outcome != success`) |
 | R08 | `anomalies` | the anomaly engine flags a day or session against a non-zero baseline median | observed | `anomalies.report` (modified z, 28-day baseline) |
-| R09 | `budget_pressure` | a configured `limits.json` route budget >= 80% used in a rolling window | observed | `attrib.windows_report` |
+| R09 | `budget_pressure` | a configured `limits.json` route budget >= 80% used in a rolling window | observed | `attrib.windows_report` (always the last 5 h / 7 days, whatever `--days` is) |
 | R10 | `quality_adjusted` | below 30 joined outcomes: always, as "collect evidence"; otherwise when two profiles' bootstrap CIs of weighted-per-success do not overlap | insufficient evidence / inferred | `outcomes.grouped` |
 | R11 | `semantic_cache` | **not in the fast report.** `cache-sim` scans request text and is not bounded enough for a default run; `coverage.not_assessed` says so | | `tokenscope cache-sim` |
-| R12 | `context_compression` | a **completed** `compress-experiment` recommends an arm (non-inferior within its predeclared margin) | experimentally verified | `compressexp.report` (max 5 experiments) |
+| R12 | `context_compression` | a **completed** `compress-experiment` recommends an arm (non-inferior within its predeclared margin) | experimentally verified | `compressexp.report` (newest first, until 5 completed experiments are read) |
 
 R11 is deliberately deferred: running it would make the default command slow and depend on prompt text. Latency is reported in coverage as not assessed; `tokenscope latency` has the numbers.
 
