@@ -680,7 +680,7 @@ def r03_context_growth(s):
 
 
 def r04_cache_rebuilds(s):
-    groups = dict(idle=[], model_switch=[], context_drop=[], context_rewrite=[], unexplained=[], large_append=[])
+    groups = dict(idle=[], model_switch=[], context_drop=[], context_rewrite=[], unexplained=[], gap_unknown=[], large_append=[])
     for sid, rs in s.by_session.items():
         calls = _main_calls(rs)
         for i, gap, idle in profile._rebuilds(calls):
@@ -691,7 +691,9 @@ def r04_cache_rebuilds(s):
                 kind = ('idle' if idle else 'model_switch' if (a['model'] or '') != (b['model'] or '')
                         else 'context_drop' if b['input_tokens'] < DROP * a['input_tokens']
                         # context shrank a little and the cached prefix broke: history was rewritten (compaction/pruning)
-                        else 'context_rewrite' if b['input_tokens'] < a['input_tokens'] else 'unexplained')
+                        else 'context_rewrite' if b['input_tokens'] < a['input_tokens']
+                        # no end time on the earlier call: the gap is unknown, so "no idle gap" cannot be claimed
+                        else 'unexplained' if gap is not None else 'gap_unknown')
             groups[kind].append((sid, b['cache_write_tokens'] or 0))
     total = sum(len(v) for k, v in groups.items() if k != 'large_append')
     if total < R04_MIN_REBUILDS:
