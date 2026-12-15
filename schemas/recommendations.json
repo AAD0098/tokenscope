@@ -155,7 +155,7 @@
         "category": {
           "enum": ["tool_output", "repeated_reads", "context_growth", "cache_rebuilds", "model_allocation", "delegation", "failures",
                    "anomalies", "budget_pressure", "quality_adjusted", "semantic_cache", "context_compression", "latency", "project",
-                   "tool_candidates"]
+                   "tool_candidates", "workload"]
         },
         "title": { "type": "string" },
         "status": { "enum": ["verified", "investigate", "experiment", "observation", "collect_evidence"] },
@@ -172,7 +172,7 @@
           "description": "Names only (tool, profile, model, association); never paths or raw session ids.",
           "properties": { "source": { "type": "string" } }
         },
-        "observation": { "type": "object", "description": "Rule-specific supporting metrics and sample sizes; unknown values are null. R03 (additive, within v1): `triggers` {pressure_uncached, growth_rewrites, configured_threshold_only} session counts, `capacity_sources` {explicit, recorded, unknown} session counts, `trigger_basis`, and per top session `triggers`, `peak_pressure` (input/capacity, null when capacity unknown), `uncached_share`, `growth_per_call`, `rebuilds`, `rebuild_rate`, `cache_write_tokens`, `capacity_sources`. R01/R15 (additive): `exposure_split` {cache_read_tokens, cache_write_tokens, uncached_tokens, unattributed_tokens, basis}, `compaction`, `attribution_impossible`. R02 (additive): `identical_size_no_command_between`, `identical_size_after_shell_command`, `after_write_or_edit_tool_excluded`, `order_unknown_excluded`, `repeated_discovery_same_size`. R13: `groups` (comparable source/model/prompt-size/cache groups; `output_tokens_per_s.basis` is `decode_interval` or `broader_total_duration_proxy`), `availability`. R14: project comparison fields." },
+        "observation": { "type": "object", "description": "Rule-specific supporting metrics and sample sizes; unknown values are null. R03 (additive, within v1): `triggers` {pressure_uncached, growth_rewrites, configured_threshold_only} session counts, `capacity_sources` {explicit, recorded, unknown} session counts, `trigger_basis`, and per top session `triggers`, `peak_pressure` (input/capacity, null when capacity unknown), `uncached_share`, `growth_per_call`, `rebuilds`, `rebuild_rate`, `cache_write_tokens`, `capacity_sources`. R01/R15 (additive): `exposure_split` {cache_read_tokens, cache_write_tokens, uncached_tokens, unattributed_tokens, basis}, `compaction`, `attribution_impossible`. R02 (additive): `identical_size_no_command_between`, `identical_size_after_shell_command`, `after_write_or_edit_tool_excluded`, `order_unknown_excluded`, `repeated_discovery_same_size`. R13: `groups` (comparable source/model/prompt-size/cache groups; `output_tokens_per_s.basis` is `decode_interval` or `broader_total_duration_proxy`), `availability`. R14: project comparison fields. R16 (workload): `stratum`, `earlier`/`later` period blocks (joined, successes, pass_rate, weighted_per_success, cache_write_per_success, tool_calls_per_success, wall_s_per_success each {value, ci95, n}), `direction`, `excluded` counts (unknown_usage, partially_unknown_usage, unjoined, mixed_profile_or_model, no_project), `min_joined_per_period`; the evidence_collection form lists `strata_listed` with what is missing." },
         "impact": {
           "type": "object",
           "required": ["metric", "value", "qualifier", "basis", "additive"],
@@ -198,10 +198,34 @@
         "verification": {
           "type": "object",
           "required": ["method", "automatic"],
+          "description": "Additive within v1: every finding also carries the plan fields below (baseline ... revert_if) and `command_plan`. Nothing is run automatically; a command with requires_owner_approval executes a suite or command (which may spend inference quota) or changes an opt-in setting, and needs the owner's explicit approval first. `<placeholder>` tokens in commands are values to fill in.",
           "properties": {
             "method": { "type": "string" },
             "commands": { "type": "array", "items": { "type": "string" } },
-            "automatic": { "const": false }
+            "automatic": { "const": false },
+            "baseline": { "type": "string" },
+            "suggested_change": { "type": "string" },
+            "comparable_workload": { "type": "string" },
+            "outcome_measurement": { "type": "string" },
+            "resource_metrics": { "type": "array", "items": { "type": "string" } },
+            "minimum_observation": { "type": "string" },
+            "confounders": { "type": "array", "items": { "type": "string" } },
+            "acceptance_criteria": { "type": "array", "items": { "type": "string" } },
+            "revert_if": { "type": "array", "items": { "type": "string" } },
+            "requires_owner_approval": { "type": "boolean" },
+            "command_plan": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["command", "requires_owner_approval", "automatic"],
+                "properties": {
+                  "command": { "type": "string" },
+                  "requires_owner_approval": { "type": "boolean" },
+                  "approval_reason": { "type": "string" },
+                  "automatic": { "const": false }
+                }
+              }
+            }
           }
         },
         "limitations": { "type": "array", "items": { "type": "string" } },

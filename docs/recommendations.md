@@ -73,8 +73,17 @@ ledger + state.db + tool results + outcomes + compression experiments   (read on
 | R13 | `latency` | a comparable group (same source, model, prompt-size bucket and cache state) has >= 30 timed calls and its median time to first chunk is >= 50% of its median total duration | observed (never `investigate`) | `latency.classify`, the shared snapshot's latency rows |
 | R14 | `project` | **`--project` only.** The project's attribution is reliable (>= 80% of the window's calls attributed, >= 30 calls, >= 2 comparable projects with >= 30 calls) and its cache-write share of input is >= 2x the comparables' median (and >= 5%, >= 50K tokens), or its mean tool result is >= 2x theirs (>= 1K est. tokens, >= 10 results each) | observed when attribution is `explicit`, inferred when `inferred` | `attrib.project_key` |
 | R15 | `tool_candidates` | a **candidate** only: >= 10 identical-size broad search results (no write/edit between); or >= 3 results over 20K est. tokens of one tool each followed by a compaction boundary; or >= 5 web/fetch results over 8K est. tokens | inferred (never `investigate`) | tool-result loader |
+| R16 | `workload` | outcomes joined to calls with known usage, grouped into strata (project x profile x model x kind x explicit labels); a stratum with >= 30 joined outcomes in each half (earlier vs later tasks by first ledger call) whose weighted units per verified success have non-overlapping bootstrap 95% intervals. Fewer than 30 per half: an `evidence_collection` finding saying how many of 30 exist. Never across strata | inferred at most (`experiment` tier when later is higher, `observation` when lower); `insufficient_evidence` when collecting | outcome store joined to the ledger, `state.db` project |
 
 R11 is deliberately deferred: running it would make the default command slow and depend on prompt text. `tokenscope latency` has the full per-model percentiles; R13 only reports where the time of comparable calls goes.
+
+### R16: workload-normalised efficiency
+
+R16 asks whether resource use per verified success changed **inside one comparable workload**, never between unlike work. A stratum is the explicit combination project (from `state.db`, explicit or inferred; no project = excluded) x profile x model (each the dominant one of the task's calls, `outcomes.MIXED_SHARE`) x outcome `kind` x the task's explicit labels (identifiers only). Task difficulty is never inferred: prompts are not read or stored, so give hard and easy work different labels (`tokenscope outcome record --label difficulty=hard`) and they become different strata. A coding profile is never compared with a research profile because profile is part of the key.
+
+Within a stratum the tasks are ordered by their first ledger call and split in half. Each half needs `outcomes.min_reliable_n` (30) joined outcomes; below that R16 emits one `evidence_collection` finding that lists the largest strata and exactly what is missing (for example `18 of 30 joined outcomes in the earlier period, 12 of 30 in the later`) and makes no performance claim. With enough outcomes it reports each period's weighted units per verified success (failures included, so failed work raises the figure), cache-write tokens per outcome, tool calls per success (only when tool results are loaded) and wall time per success (the calls' recorded span, idle time included), each with n. Only weighted units per verified success decides: a finding needs non-overlapping bootstrap 95% intervals; the other metrics are descriptive, so one gap is not tested several times. Intervals are withheld, and R16 abstains, when tasks share calls.
+
+Excluded and counted in `observation.excluded`: tasks with unknown usage (never zero), tasks with a partly unknown call (cost would be a lower bound), tasks not joined to any call, tasks split between profiles or models, and tasks with no recorded project. The finding is an association over time (`possible_cause` is "not identified"); a model or agent change, a toolset change or an unlabelled difficulty shift are equally consistent with it.
 
 ### Tool exposure: what is and is not known
 
@@ -206,17 +215,17 @@ The observer keeps 7 days by default (`TOKENSCOPE_RETENTION_SECONDS`). `--days 3
 
 ## Verification and experiments
 
-Each finding carries a `verification` block. For actionable findings this is a suggested paired comparison:
+Each finding carries a `verification` block: a suggested comparison or inspection, never run by TokenScope. Every block has these fields (the legacy `workload`, `outcome_measure`, `success_metric`, `quality_requirement`, `commands` stay):
 
-- baseline and treatment;
-- the workload ("same task suite for both arms");
-- the outcome measure (pass/fail from `tokenscope outcome run` or `eval`);
-- `success_metric` (usually weighted units per verified success);
-- a predeclared non-inferiority margin;
-- confounders;
-- relevant commands.
+- `baseline` and `suggested_change`;
+- `comparable_workload` (the same task suite for both arms) and `outcome_measurement` (pass/fail recorded by `tokenscope outcome run` or `eval`, never model output);
+- `resource_metrics` to compare (weighted units per verified success, cache-write tokens, rule-specific counts);
+- `minimum_observation` (usually >= 30 joined verified outcomes per arm);
+- `confounders`;
+- `acceptance_criteria` and `revert_if`;
+- `commands` and `command_plan`: each command with `requires_owner_approval`. A command that runs a suite or a user command (`eval run`, `compress-experiment run`, `outcome run`) or changes an opt-in setting (`cachebust on|off`) is `requires_owner_approval: true` with an `approval_reason`: it may spend inference quota and must never be run automatically. `<placeholder>` tokens are values to fill in. Every command is checked against the real CLI parser in the tests (subcommand and flags exist, no shell metacharacters, so the same text works in PowerShell, cmd and POSIX shells).
 
-`automatic` is always `false`. The engine never starts an experiment: `eval` and `compress-experiment run` spend model quota and require `--confirm`. Historical outcomes on different tasks never count as verification, and neither does a routing gate passing for a target model.
+`automatic` is always `false`. The engine never starts an experiment; `compress-experiment run` needs `--confirm-spend`. Historical outcomes on different tasks never count as verification, and neither does a routing gate passing for a target model.
 
 ## Statistics and limits
 

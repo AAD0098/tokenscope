@@ -171,7 +171,8 @@ class Snapshot:
         return s
 
     def _derive(self):
-        self.joined = [t for t in outcomes.join(self.tasks, self.rows, self.meta, self.mult) if t['cost'] is not None] if self.tasks else []
+        self.joined_all = outcomes.join(self.tasks, self.rows, self.meta, self.mult) if self.tasks else []  # R16 counts unjoined too
+        self.joined = [t for t in self.joined_all if t['cost'] is not None]
         self.w = {id(r): attrib.weighted_or_none(r, DEFAULT_WEIGHTS, self.mult, self.meta) for r in self.rows}
         known = [r for r in self.rows if usage_known(r)]
         self.input_total = sum(r['input_tokens'] for r in known)
@@ -184,6 +185,7 @@ class Snapshot:
         self.rs = [r for r in self.results if _valid_result(r)]
         self.bad_results = len(self.results) - len(self.rs)
         self._calls_ix = None
+        self._row_ix = None
         self._proj = {}
 
     def calls_index(self):
@@ -194,6 +196,12 @@ class Snapshot:
                 calls = _main_calls(rs)
                 self._calls_ix[sid] = ([r['started_at'] for r in calls], calls)
         return self._calls_ix
+
+    def row_index(self):
+        """{outcomes row key: ledger row}: built once, for rules that look at the calls behind a joined task."""
+        if self._row_ix is None:
+            self._row_ix = {outcomes._key(r): r for r in self.rows}
+        return self._row_ix
 
     def project_of(self, sid):
         """(label, attribution) of a session. explicit: state.db recorded a git repo root; inferred: only a working
@@ -342,8 +350,11 @@ META = {
             ['The project has harder tasks', 'Different tool configuration or toolset', 'Too few comparable projects'], 'medium'),
     'R15': ('Candidate only: a tool pattern repeats or returns oversized results, but whether that was necessary is unknown.',
             ['The repetition was needed for the task', 'Search arguments are not recorded, so the same size does not prove the same query'], 'low'),
+    'R16': ('Not identified: resource use per verified success differs between two periods of the same workload stratum, but the ledger cannot say what changed.',
+            ['Task difficulty drifted inside the stratum (labels are explicit only; prompts are never read)', 'A model, agent or toolset version change',
+             'Outcome recording changed (different checks, different tasks recorded)', 'Several strata compared: one gap can appear by chance'], 'medium'),
 }
-UNIDENTIFIED = frozenset(('R04:unexplained', 'R06', 'R07', 'R08', 'R13', 'R14', 'R15'))
+UNIDENTIFIED = frozenset(('R04:unexplained', 'R06', 'R07', 'R08', 'R13', 'R14', 'R15', 'R16'))
 RISKS = ('low', 'medium', 'high')
 
 
@@ -361,7 +372,7 @@ def finding(rule, key, *, category, title, status, level, scope, observation, im
                 recommendation=dict(action=action, reason=reason, tradeoffs=list(tradeoffs)),
                 possible_cause=cause, alternative_explanations=list(alts),
                 intervention_risk='low' if kind in ('observation', 'evidence_collection') else risk,
-                verification=verification, limitations=list(limitations), inspect=list(inspect),
+                verification=complete_plan(rule, verification, action), limitations=list(limitations), inspect=list(inspect),
                 overlaps_with=[], _sessions=sorted(set(sessions)), _mech=sorted(set(mech)))
 
 
@@ -377,6 +388,118 @@ def experiment(method, baseline, treatment, metric='weighted_units_per_verified_
                 success_metric=metric, quality_requirement='predeclared non-inferiority margin on pass rate',
                 confounders=list(confounders) or ['task mix', 'model or agent version changes', 'cache warmth', 'time of day'],
                 commands=list(commands), automatic=False)
+
+
+# ---- verification plans --------------------------------------------------------------------------------------------
+# Every finding's `verification` carries the PLAN_KEYS below (filled from the rule's PLAN entry where the finding does not
+# set them) and a `command_plan`: each suggested command with `requires_owner_approval`. Nothing here is run; a command that
+# executes a task suite or a user command, or changes an opt-in setting, is flagged and must be approved by the owner first.
+PLAN_KEYS = ('baseline', 'suggested_change', 'comparable_workload', 'outcome_measurement', 'resource_metrics',
+             'minimum_observation', 'confounders', 'acceptance_criteria', 'revert_if')
+_OWN = 'a task suite of your own, recorded as verified outcomes; the same tasks, interleaved, for both arms'
+_MIN_OUT = f'at least {MIN_TASKS} verified outcomes (joined to usage) per arm, on the same task types'
+_QUALITY = 'verified pass rate, recorded by a check (tokenscope outcome run | eval run), never read from model output'
+_NOT_WORSE = 'the verified pass rate of the change is not below the baseline by more than the margin you declared before the run (Wilson 95% lower bound)'
+_REVERT_Q = 'the verified pass rate falls below the declared margin, or retries and failed calls rise'
+_EVAL = ('tokenscope eval run <suite-file> --label baseline', 'tokenscope eval run <suite-file> --label change',
+         'tokenscope eval compare <baseline-run-id> <change-run-id>')
+_BEFORE_AFTER = ('tokenscope experiment start <name> --lever <config-key> --from now', 'tokenscope experiment report <name>')
+PLAN = {
+    'R01': dict(resource_metrics=['estimated_reread_tokens of this tool (tokenscope tools)', 'weighted units per verified success', 'tool calls per task'],
+                minimum_observation=_MIN_OUT, acceptance_criteria=['re-read exposure of this tool falls and weighted units per verified success do not rise', _NOT_WORSE],
+                revert_if=[_REVERT_Q, 'tool calls per task rise enough to cancel the saving (results are re-fetched)'],
+                commands=('tokenscope tools --days 7 --json', 'tokenscope waste --days 7') + _EVAL),
+    'R02': dict(resource_metrics=['identical-size repeat reads (tokenscope waste)', 'weighted units per verified success'],
+                minimum_observation=_MIN_OUT, acceptance_criteria=['identical-size repeats fall and weighted units per verified success do not rise', _NOT_WORSE],
+                revert_if=[_REVERT_Q, 'edit or test failures that trace to stale file content'],
+                commands=('tokenscope waste --days 7', 'tokenscope tools --days 7 --json') + _BEFORE_AFTER),
+    'R03': dict(resource_metrics=['uncached share of input in long sessions', 'cache-write tokens per verified success', 'cache rebuild rate (tokenscope context)'],
+                minimum_observation=_MIN_OUT + ', including long sessions in both arms',
+                acceptance_criteria=['cache rebuilds and cache-write tokens per verified success fall', _NOT_WORSE],
+                revert_if=[_REVERT_Q, 'a hand-off or compression arm loses context the task needed (outcome failures after it)'],
+                commands=('tokenscope context', 'tokenscope compress-experiment plan <experiment-file>',
+                          'tokenscope compress-experiment run <experiment-file> --confirm-spend', 'tokenscope compress-experiment report <experiment-id>')),
+    'R04': dict(resource_metrics=['cache-write tokens per verified success', 'cache rebuild count by association (tokenscope waste)'],
+                minimum_observation=_MIN_OUT + ' and at least 7 days of calls before and after', acceptance_criteria=['rebuilds of this association and cache-write tokens per verified success fall', _NOT_WORSE],
+                revert_if=[_REVERT_Q, 'interactive work is delayed more than the owner accepts (batching)'],
+                commands=('tokenscope waste --days 7', 'tokenscope profile --help') + _BEFORE_AFTER),
+    'R05': dict(resource_metrics=['weighted units per verified success', 'verified pass rate', 'retries per task'],
+                minimum_observation=_MIN_OUT + ', both models on the same task types', acceptance_criteria=['weighted units per verified success lower with a bootstrap 95% interval that excludes no change', _NOT_WORSE],
+                revert_if=[_REVERT_Q, 'weighted units per verified success are not lower once retries are included'],
+                commands=('tokenscope counterfactual --json', 'tokenscope route recommend --help') + _EVAL),
+    'R06': dict(resource_metrics=['weighted units per verified success, delegated vs single agent', 'delegated child sessions per task'],
+                minimum_observation=_MIN_OUT, acceptance_criteria=['weighted units per verified success lower and the verified pass rate and task time not worse'],
+                revert_if=[_REVERT_Q, 'tasks take longer or need more manual intervention'],
+                commands=('tokenscope sessions --tree --days 7', 'tokenscope outcomes --group-by profile --json') + _EVAL),
+    'R07': dict(resource_metrics=['failed calls per verified success', 'the top error type count (tokenscope latency)'],
+                minimum_observation='at least 7 days and 10 recorded failed calls before and after the fix', acceptance_criteria=['failed calls of the top error type fall; the verified pass rate does not fall'],
+                revert_if=['failed calls of any type rise after the change', _REVERT_Q],
+                commands=('tokenscope latency --days 7', 'tokenscope anomalies --days 28') + _BEFORE_AFTER),
+    'R08': dict(resource_metrics=['weighted units of the flagged days or sessions against the baseline median', 'verified outcomes on those days'],
+                minimum_observation='the baseline days anomaly scoring needs (default 7) and the flagged sessions opened one by one',
+                acceptance_criteria=['each flagged session is explained by more work (verified outcomes) or by a named change'], revert_if=['nothing was changed: nothing to revert; do not cut use on an unexplained outlier alone'],
+                commands=('tokenscope anomalies --days 28', 'tokenscope sessions --days 7 --top 10')),
+    'R09': dict(resource_metrics=['percent of the configured limit per window', 'weighted units of background vs interactive work'],
+                minimum_observation='at least one full rolling window of the limit after the change', acceptance_criteria=['the window stays below the configured limit while the deferred work still completes'],
+                revert_if=['deferred work misses the deadline that justified it', 'the limit was raised instead of the use being shifted'],
+                commands=('tokenscope windows', 'tokenscope check')),
+    'R10': dict(resource_metrics=['weighted units per verified success of each profile', 'verified pass rate'],
+                minimum_observation=_MIN_OUT + ' (a gap between profiles on different work proves nothing)', acceptance_criteria=['on the same task suite the profile gap persists with non-overlapping intervals', _NOT_WORSE],
+                revert_if=[_REVERT_Q], commands=('tokenscope outcomes --group-by profile --json', 'tokenscope outcomes --group-by kind --json') + _EVAL),
+    'R12': dict(resource_metrics=['weighted units per task by arm', 'verified pass rate by arm'],
+                minimum_observation='the completed experiment itself (its predeclared suite and margin)', acceptance_criteria=['adopt only for the task types the report recommends; the recommended arm met its margin'],
+                revert_if=['pass rate on your own tasks falls below the experiment margin', 'your task types are not in the experiment suite'], commands=()),
+    'R13': dict(resource_metrics=['time to first chunk p50 and p95 for the same prompts', 'total call duration p50'],
+                minimum_observation=f'at least {LAT_MIN_N} calls per comparable group (same model, prompt size bucket and cache state) before and after',
+                acceptance_criteria=['time to first chunk p50 is lower for the same prompt-size bucket and cache state', _NOT_WORSE],
+                revert_if=['time to first chunk is unchanged once time of day and cache state are matched', _REVERT_Q], commands=('tokenscope latency --days 7 --by model',) + _BEFORE_AFTER),
+    'R14': dict(resource_metrics=['cache-write rate or mean tool result size of this project against comparable projects', 'cache-write tokens per verified success'],
+                minimum_observation=f'at least {R14_MIN_CALLS} calls per project and {MIN_TASKS} verified outcomes before and after, same project',
+                acceptance_criteria=['the project\'s metric moves toward the comparable median and weighted units per verified success do not rise', _NOT_WORSE],
+                revert_if=[_REVERT_Q, 'the project\'s work type changed between periods'], commands=('tokenscope projects --days 7', 'tokenscope optimise --project <project> --json') + _BEFORE_AFTER),
+    'R15': dict(resource_metrics=['repeats or oversized results of this tool pattern (tokenscope tools)', 'weighted units per verified success'],
+                minimum_observation=_MIN_OUT, acceptance_criteria=['the pattern count falls and weighted units per verified success do not rise', _NOT_WORSE],
+                revert_if=[_REVERT_Q, 'extra tool calls to re-fetch what a narrower result omitted'],
+                commands=('tokenscope tools --days 7 --json', 'tokenscope waste --days 7') + _EVAL),
+    'R16': dict(resource_metrics=['weighted units per verified success', 'cache-write tokens per verified outcome', 'tool calls per verified success',
+                                  'wall time per verified success', 'verified pass rate'],
+                minimum_observation=f'at least {MIN_TASKS} joined verified outcomes in each of two periods of one stratum (project, profile, model, kind, labels)',
+                acceptance_criteria=['after the named change is reverted or fixed, weighted units per verified success of the stratum return inside the earlier period\'s interval'],
+                revert_if=['the earlier period\'s tasks were easier than the later period\'s (compare by explicit labels)'],
+                commands=('tokenscope outcomes --group-by profile --since 30 --json', 'tokenscope outcomes --group-by kind --since 30 --json') + _BEFORE_AFTER),
+}
+_SHARED = dict(comparable_workload=_OWN, outcome_measurement=_QUALITY,
+               confounders=['task mix', 'model or agent version changes', 'cache warmth', 'time of day'])
+# commands that execute something or change an opt-in setting: never run automatically; the owner approves each one first
+APPROVAL = {('eval', 'run'): 'runs the task suite; tasks that call a model spend inference quota',
+            ('compress-experiment', 'run'): 'runs the suite through eval; LLM attempts spend inference quota',
+            ('outcome', 'run'): 'executes a command you supply (it may call a model)',
+            ('cachebust', 'on'): 'changes an opt-in Hermes setting', ('cachebust', 'off'): 'changes an opt-in Hermes setting'}
+
+
+def approval_reason(command):
+    """Why `command` needs the owner's approval before it runs, or None for read-only / local-record commands."""
+    t = command.split()
+    return APPROVAL.get((t[1], t[2] if len(t) > 2 else None)) if len(t) > 1 else None
+
+
+def complete_plan(rule, v, action=''):
+    """The verification object with every PLAN_KEYS entry present (finding's own value wins, then the rule's PLAN default),
+    a `command_plan`, and `requires_owner_approval` when any command needs it. Pure: returns a new dict."""
+    d, base = dict(v), PLAN[rule]
+    d.setdefault('baseline', d.get('baseline') or 'the same measurement over the window before the change')
+    d.setdefault('suggested_change', d.get('treatment') or action)
+    d.setdefault('comparable_workload', d.get('workload') or _SHARED['comparable_workload'])
+    d.setdefault('outcome_measurement', d.get('outcome_measure') or _SHARED['outcome_measurement'])
+    for k in ('resource_metrics', 'minimum_observation', 'acceptance_criteria', 'revert_if'):
+        d.setdefault(k, base[k])
+    d['confounders'] = list(d.get('confounders') or _SHARED['confounders'])
+    cmds = list(dict.fromkeys(list(d.get('commands') or []) + list(base['commands'])))
+    d['commands'] = cmds
+    d['command_plan'] = [dict(command=c, requires_owner_approval=bool(approval_reason(c)), automatic=False,
+                              **({'approval_reason': approval_reason(c)} if approval_reason(c) else {})) for c in cmds]
+    d['requires_owner_approval'] = any(p['requires_owner_approval'] for p in d['command_plan'])
+    return d
 
 
 # ---- rules ---------------------------------------------------------------------------------------------------------
@@ -820,10 +943,10 @@ def r06_delegation(s):
         reason='Delegation re-injects context into each child; it can also improve quality, which this data cannot show',
         tradeoffs=['Less delegation can lower quality or lengthen tasks'],
         verification=experiment('paired_configuration_comparison', 'current delegation', 'single agent or fewer specialists',
-                                commands=['tokenscope eval --help', 'tokenscope outcomes --by profile']),
+                                commands=['tokenscope eval --help', 'tokenscope outcomes --group-by profile']),
         limitations=['Similar token use by two agents does not show duplicate work',
                      'Delegation metadata comes from Hermes state.db only'],
-        inspect=['tokenscope sessions', 'tokenscope outcomes --by profile'],
+        inspect=['tokenscope sessions', 'tokenscope outcomes --group-by profile'],
         sessions=[sid for sid in s.by_session if (s.meta.get(sid) or {}).get('parent')])]
 
 
@@ -929,7 +1052,7 @@ def r10_quality(s):
             reason='Without outcomes, fewer tokens cannot be told apart from worse work',
             tradeoffs=['Recording outcomes costs test runs and discipline before it pays back'],
             verification=dict(method='evidence_collection',
-                                            commands=['tokenscope outcome run --id <task> -- <test command>', 'tokenscope outcomes'],
+                                            commands=['tokenscope outcome run --id <task-id> -- <test-command>', 'tokenscope outcomes'],
                                             automatic=False),
             limitations=['Outcomes must be recorded by a check, never inferred from model output'],
             inspect=['tokenscope outcomes'])]
@@ -954,9 +1077,9 @@ def r10_quality(s):
         reason='Profiles usually do different kinds of work, so the gap may be task difficulty, not configuration',
         tradeoffs=['Moving work to the cheaper profile may lower quality on tasks it was not built for'],
         verification=experiment('paired_configuration_comparison', clean(lo['group']), clean(hi['group']),
-                                              commands=['tokenscope eval --help', 'tokenscope outcomes --by profile']),
+                                              commands=['tokenscope eval --help', 'tokenscope outcomes --group-by profile']),
         limitations=['Association, not causation', 'Several profiles compared: one gap can appear by chance'],
-        inspect=['tokenscope outcomes --by profile'])]
+        inspect=['tokenscope outcomes --group-by profile'])]
 
 
 def r12_compression(s):
@@ -1144,6 +1267,153 @@ def _candidate(s, key, title, rs, exposure, obs, action, lims):
         sessions=[r['session'] for r in rs])
 
 
+# ---- R16: workload-normalised efficiency -----------------------------------------------------------------------------
+R16_MIN_N = outcomes.MIN_RELIABLE_N  # joined outcomes per period: outcomes' own min_reliable_n
+R16_RESAMPLES = 500
+R16_LISTED = 5                       # strata named in an evidence_collection finding
+
+
+def _ratio_of(tasks, field):
+    """sum(field) / successes over the tasks that have the field; None when none has it or none succeeded."""
+    have = [t for t in tasks if t.get(field) is not None]
+    ok = sum(t['passed'] for t in have)
+    return sum(t[field] for t in have) / ok if have and ok else None
+
+
+def _period(tasks):
+    """Per-period metrics. Each ratio only uses tasks where its inputs are recorded (counted in `n_*`); an interval is
+    withheld when tasks share calls (their costs double count) or the ratio is undefined."""
+    ok = sum(t['passed'] for t in tasks)
+    overlap = outcomes._overlap(tasks)
+    out = dict(joined=len(tasks), successes=ok, pass_rate=round(ok / len(tasks), 4), pass_rate_wilson95=[round(x, 4) for x in outcomes.wilson(ok, len(tasks))],
+               overlapping_tasks=overlap, cost_share_on_failed_tasks=_share(sum(t['cost'] for t in tasks if not t['passed']), sum(t['cost'] for t in tasks)))
+    for name, field in (('weighted_per_success', 'cost'), ('cache_write_per_success', '_cw'), ('tool_calls_per_success', '_calls'), ('wall_s_per_success', '_wall')):
+        have = [t for t in tasks if t.get(field) is not None]
+        v = _ratio_of(tasks, field)
+        ci = None if v is None or overlap or len(have) < 2 else outcomes._interval(lambda ts, f=field: _ratio_of(ts, f), have, 0, R16_RESAMPLES)[0]
+        out[name] = dict(value=None if v is None else round(v, 2), ci95=None if ci is None else [round(x, 2) for x in ci], n=len(have))
+    return out
+
+
+def _r16_tasks(s):
+    """(strata, excluded). A stratum = project x profile x model x kind x explicit labels; only tasks with known usage on every
+    call, one dominant profile and model, and a recorded project enter. Everything else is counted, never guessed."""
+    ix, res = s.row_index(), defaultdict(int)
+    for r in s.rs:
+        res[r['session']] += 1
+    ex = dict(unknown_usage=0, partially_unknown_usage=0, unjoined=0, mixed_profile_or_model=0, no_project=0)
+    strata = defaultdict(list)
+    for t in s.joined_all:
+        if t['cost'] is None:
+            ex['unknown_usage' if t.get('usage_unknown') else 'unjoined'] += 1
+            continue
+        if t.get('unknown_rows'):
+            ex['partially_unknown_usage'] += 1  # a lower bound on cost: comparing it would understate that task
+            continue
+        prof, model = outcomes._dominant(t, 1), outcomes._dominant(t, 0)
+        if 'mixed' in (prof, model):
+            ex['mixed_profile_or_model'] += 1
+            continue
+        label, attr = s.project_of(t['session_id']) if t['session_id'] else (None, 'unavailable')
+        rows = [ix[k] for k in t['rowweights'] if k in ix]
+        if attr == 'unavailable' or not rows:
+            ex['no_project'] += 1
+            continue
+        cw = [r['cache_write_tokens'] for r in rows]
+        ends = [r['ended_at'] for r in rows]
+        sids = {r['session_id'] for r in rows}
+        t = dict(t, _ts=min(r['started_at'] for r in rows), _sids=sids, _attr=attr,
+                 _cw=None if any(c is None for c in cw) else sum(cw),
+                 _calls=sum(res[x] for x in sids) if s.rs else None,
+                 _wall=None if any(not _num(e) for e in ends) else max(ends) - min(r['started_at'] for r in rows))
+        strata[(label, prof, model, t.get('kind') or 'unspecified', tuple(sorted((t.get('labels') or {}).items())))].append(t)
+    return strata, ex
+
+
+def _stratum_scope(s, key, tasks):
+    label, prof, model, kind, labels = key
+    return dict(source=s.source, project=clean(label), project_attribution='inferred' if any(t['_attr'] == 'inferred' for t in tasks) else 'explicit',
+                profile=clean(prof), model=clean(model), kind=clean(kind), labels=[clean(f'{k}={v}') for k, v in labels])
+
+
+def r16_workload(s):
+    """Resource use per verified success, compared only inside one stratum (project x profile x model x kind x explicit labels):
+    the stratum's earlier half of tasks (by first ledger call) against its later half. It never compares across strata, never
+    reads prompt text, and abstains (evidence_collection) until each period has outcomes' min_reliable_n joined outcomes."""
+    if not s.tasks:
+        return []  # R10 already asks for outcomes
+    strata, ex = _r16_tasks(s)
+    base = dict(min_joined_per_period=R16_MIN_N, excluded=ex, strata=len(strata))
+    out, short, compared = [], [], 0
+    for key, tasks in sorted(strata.items(), key=lambda kv: (-len(kv[1]), str(kv[0]))):
+        tasks.sort(key=lambda t: (t['_ts'], t['id']))
+        half = len(tasks) // 2
+        a, b = tasks[:half], tasks[half:]
+        label = f'{clean(key[0])} / {clean(key[1])} / {clean(key[2])}'
+        reason = None
+        if min(len(a), len(b)) < R16_MIN_N:
+            reason = f'{len(a)} of {R16_MIN_N} joined outcomes in the earlier period, {len(b)} of {R16_MIN_N} in the later'
+        else:
+            pa, pb = _period(a), _period(b)
+            if pa['weighted_per_success']['value'] is None or pb['weighted_per_success']['value'] is None:
+                reason = 'a period has no verified success: weighted units per success is undefined'
+            elif pa['weighted_per_success']['ci95'] is None or pb['weighted_per_success']['ci95'] is None:
+                reason = 'tasks share calls, so no interval is available'
+        if reason:
+            short.append(dict(stratum=label, joined=len(tasks), earlier=len(a), later=len(b), needed_per_period=R16_MIN_N, missing=reason))
+            continue
+        compared += 1
+        ca, cb = pa['weighted_per_success']['ci95'], pb['weighted_per_success']['ci95']
+        direction = 'higher' if cb[0] > ca[1] else 'lower' if cb[1] < ca[0] else None
+        if direction is None:
+            continue  # intervals overlap: no difference is claimed
+        sessions = set().union(*(t['_sids'] for t in tasks))
+        out.append(finding(
+            'R16', ('drift', key), category='workload',
+            title=f'Weighted units per verified success are {direction} in the later half of one workload stratum ({label})',
+            status='experiment' if direction == 'higher' else 'observation', level='inferred', scope=_stratum_scope(s, key, tasks),
+            observation=dict(base, stratum=label, comparison='same stratum, earlier half of tasks vs later half (by first ledger call); never across strata',
+                             direction=direction, earlier=pa, later=pb, strata_compared=0,  # patched below with the final count
+                             method='percentile bootstrap 95% intervals of weighted units per verified success; difference claimed only when they do not overlap',
+                             comparisons_note='one gap can appear by chance when several strata are compared; the other metrics are descriptive and were not tested',
+                             window_days=s.days),
+            impact=dict(metric='weighted_units_per_verified_success', value=pb['weighted_per_success']['value'], qualifier='observed',
+                        share_of_window_input=None, basis='weighted units (proxy, not billing) of the later half\'s joined tasks per verified success, failures included; '
+                                                          'not a saving'),
+            action='Find what changed in this stratum between the two periods (model or agent version, toolset, prompt prefix, task checks) before changing anything.'
+                   if direction == 'higher' else 'Note what changed in this stratum: the later half used less per verified success; confirm it was a deliberate change before relying on it.',
+            reason=f'Within one comparable stratum the later half\'s interval lies entirely {"above" if direction == "higher" else "below"} the earlier half\'s',
+            tradeoffs=['Reverting a change that did not cause the gap would lose its other effects'],
+            verification=experiment('before_after_with_outcomes', 'the earlier period\'s configuration', 'the configuration that changed between periods',
+                                    metric='weighted units per verified success within the same stratum', commands=[],
+                                    confounders=['task difficulty drift inside the stratum (explicit labels only)', 'model or agent version change', 'cache warmth']),
+            limitations=['Association over time, not a cause; strata are defined by explicit project, profile, model, kind and labels only',
+                         'Task difficulty is never inferred from prompts; unlabelled difficulty differences remain', 'Weighted units are a proxy, not billing',
+                         'Tasks with unknown or partly unknown usage, mixed profile/model or no recorded project are excluded and counted'],
+            inspect=['tokenscope outcomes --group-by profile'], sessions=sessions))
+    for f in out:
+        f['observation']['strata_compared'] = compared
+    if not compared and not out:
+        top = short[:R16_LISTED]
+        total_joined = sum(x['joined'] for x in short)
+        out.append(finding(
+            'R16', 'collect', category='workload', title='Workload-normalised efficiency cannot be compared yet: too few comparable verified outcomes',
+            status='collect_evidence', level='insufficient_evidence', scope=dict(source=s.source),
+            observation=dict(base, strata_below_minimum=len(short), strata_listed=top, joined_outcomes_in_strata=total_joined, outcome_tasks=len(s.tasks),
+                             window_days=s.days),
+            impact=dict(metric='joined_outcomes_in_comparable_strata', value=total_joined, qualifier='observed', share_of_window_input=None,
+                        basis='tasks with a recorded pass/fail joined to calls with known usage, one dominant profile and model, and a recorded project'),
+            action='Record outcomes with a stable project, profile and model, and explicit labels for task type or difficulty, until a stratum has '
+                   f'{R16_MIN_N} joined outcomes in each of two periods.',
+            reason=(top[0]['stratum'] + ': ' + top[0]['missing']) if top else 'no outcome qualified for any stratum (see excluded counts)',
+            tradeoffs=['Recording outcomes costs test runs and discipline before it pays back'],
+            verification=dict(method='evidence_collection', automatic=False, commands=['tokenscope outcomes --group-by profile --json']),
+            limitations=['Outcomes must be recorded by a check, never inferred from model output', 'Prompt text is never read to infer task difficulty',
+                         'Tasks with unknown usage are excluded and counted, never treated as zero cost'],
+            inspect=['tokenscope outcomes']))
+    return out
+
+
 # ---- project scope (tokenscope optimise --project) -------------------------------------------------------------------
 
 def project_table(s):
@@ -1252,7 +1522,7 @@ def project_block(s, name):
 
 
 RULES = (r01_tool_output, r02_repeated_reads, r03_context_growth, r04_cache_rebuilds, r05_model_allocation,
-         r06_delegation, r07_failures, r08_anomalies, r09_budgets, r10_quality, r12_compression, r13_latency, r15_tool_candidates)
+         r06_delegation, r07_failures, r08_anomalies, r09_budgets, r10_quality, r12_compression, r13_latency, r15_tool_candidates, r16_workload)
 
 
 # ---- ranking and assembly ------------------------------------------------------------------------------------------
@@ -1487,7 +1757,7 @@ def _impact_line(f):
 
 def render_finding(f, full=False):
     lines = [f"PRIORITY {f['priority']}  [{_TIER_TEXT[f['status']]}]  {f['id']}", f"  {clean(f['title'], 120)}"]
-    sc = ', '.join(f"{k} {clean(', '.join(v) if isinstance(v, list) else v)}" for k, v in f['scope'].items() if k != 'source')
+    sc = ', '.join(f"{k} {clean(', '.join(v) if isinstance(v, list) else v)}" for k, v in f['scope'].items() if k != 'source' and v != [])
     if sc:
         lines.append(f'  Scope: {sc}')
     imp = _impact_line(f)
@@ -1507,7 +1777,14 @@ def render_finding(f, full=False):
         for k in ('baseline', 'treatment', 'success_metric', 'quality_requirement'):
             if k in f['verification']:
                 lines.append(f"    {k.replace('_', ' ')}: {f['verification'][k]}")
-        lines += [f'    run: {c}' for c in f['verification'].get('commands', [])]
+        v = f['verification']
+        for k in ('comparable_workload', 'minimum_observation'):
+            if k in v:
+                lines.append(f"    {k.replace('_', ' ')}: {v[k]}")
+        for k in ('resource_metrics', 'acceptance_criteria', 'revert_if'):
+            lines += [f"    {k.replace('_', ' ')}: {x}" for x in v.get(k, [])]
+        marks = {p['command']: ' (needs the owner\'s approval: ' + p['approval_reason'] + ')' for p in v.get('command_plan', []) if p['requires_owner_approval']}
+        lines += [f"    run: {c}{marks.get(c, '')}" for c in v.get('commands', [])]
         lines += ['  Limitations:'] + [f'    - {x}' for x in f['limitations']]
         lines += ['  Basis: ' + f['impact']['basis']]
     return lines
