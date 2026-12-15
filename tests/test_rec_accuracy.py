@@ -49,7 +49,7 @@ from pathlib import Path
 
 import pytest
 
-from test_optimise import NOW, SCHEMA, T0, errors, result, row, snap
+from test_optimise import NOW, SCHEMA, T0, errors, fx, groups_of, result, row, snap
 from test_rec_intel_tools import meta_for, project_rows, reads
 from tokenscope import core
 from tokenscope import optimise as op
@@ -195,6 +195,11 @@ def s4():
         for i in range(15):  # each call reads the previous prompt from cache and appends a big tool result
             prev = 20_000 + i * 50_000
             rows.append(row(f's{k}', i, T0 + 10_000 * k + 10 * i, prev + 50_000, read=prev, write=50_001, model=MODELS[k]))
+    for k in range(3):  # a small stable prefix, then a result bigger than the whole prefix: written, not a rebuild
+        for i in range(15):
+            big = i % 2
+            rows.append(row(f'p{k}', i, T0 + 50_000 + 10_000 * k + 10 * i, 100_000 if big else 20_000, read=20_000, write=80_000 if big else 0,
+                            model=MODELS[k]))
     return dict(rows=rows)
 
 
@@ -257,6 +262,8 @@ def test_07_repeated_unchanged_retrieval_is_inferred_upper_bound_never_waste():
 def test_08_repeated_reads_after_an_edit_are_legitimate():
     d = run(dict(rows=long_rows(), results=reads(edit_between='Edit')))
     assert not pick(d, 'R02')
+    # a compaction boundary after the earlier read: a legitimate re-read too
+    assert not pick(run(dict(rows=long_rows(), results=[dict(r, bounded=True) for r in reads()])), 'R02')
     # a shell command between reads is not proof of an edit: downgraded, never silently inferred
     (f,) = pick(run(dict(rows=long_rows(), results=reads(edit_between='terminal'))), 'R02')
     assert f['evidence_level'] == 'insufficient_evidence' and f['kind'] == 'observation'
@@ -475,6 +482,10 @@ def test_21_projects_are_judged_against_each_other_and_never_leak_into_one_view(
         assert all(f['scope'].get('project') == other for f in o['findings'])
     assert not pick(run(kw), 'R14')  # no project asked: no per-project claim
     assert run(kw, project='nope')['project']['status'] == 'not_found'
+    # most work belongs to no known project: nothing is assigned to 'hot', and R14 abstains
+    orphan = dict(kw, rows=kw['rows'] + project_rows('orphan', 30))
+    d = run(orphan, project='hot')
+    assert not pick(d, 'R14') and d['project']['unallocated']['share_of_calls'] > 0.5
 
 
 # ---- 22 overlapping signals ------------------------------------------------------------------------------------------
@@ -495,11 +506,20 @@ def test_22_overlapping_signals_are_one_problem_with_supporting_findings_never_a
     assert {ids['R01']['id'], ids['R02']['id']} <= set(g['findings']) and ids['R04']['id'] not in g['findings']
     assert {m['relation'] for m in g['members']} <= {'likely_associated', 'shared_observation'} and g['mechanism_status'] == 'hypothesis'
     assert {m['relation'] for m in g['members'] if m['id'] in (ids['R03']['id'], ids['R02']['id'])} == {'likely_associated'}
+    other = next(f for f in d['findings'] if f['rule'] == 'R01' and f['id'] != g['primary'])  # R01 + R01: no declared relation
+    assert other['group_relation'] == 'shared_observation'
     assert g['additive'] is False and g['sessions_affected'] == 1
     assert ids['R04']['group_relation'] == 'independent' and ids['R04']['group'] != g['id']
     prim = next(f for f in d['findings'] if f['id'] == g['primary'])
     assert all(f['priority'] > prim['priority'] for f in d['findings'] if f['id'] in g['findings'] and f is not prim)
     assert 'total_savings' not in json.dumps(d)
+
+
+def test_22b_a_supporting_finding_ranks_after_an_equally_strong_independent_one():
+    S, T = [f's{i}' for i in range(4)], [f't{i}' for i in range(4)]
+    d = groups_of(fx('R01', 'p', S, share=0.09), fx('R01', 'm', S, share=0.05), fx('R01', 'x', T, share=0.04))
+    order = [f['id'] for f in sorted(d['findings'], key=lambda f: f['priority'])]
+    assert order == [op._fid('R01', k) for k in ('p', 'x', 'm')], order  # M ties X on every earlier dimension; only its role as support puts it last
 
 
 # ---- 23 healthy install ----------------------------------------------------------------------------------------------
@@ -585,6 +605,32 @@ def test_24d_a_text_timestamp_in_the_ledger_is_skipped_not_fatal(tmp_path):
                       (f'e{i}', f'r{i}', 'main', 'success', 's', None, None, 'p', 'm', None, None, t, now, 0, None, None, 1000, 10, 0, 0, None))
     d = op.build(tmp_path, days=7, now=now)
     assert errors(d, SCHEMA) == [] and d['observed']['calls'] == 4 and d['rule_errors'] == []
+
+
+# ---- no rule scans a ledger on its own ----------------------------------------------------------------------------
+
+def test_rules_run_on_the_snapshot_only_no_connection_no_loader_call(tmp_path, monkeypatch):
+    from tokenscope import sources
+    now = time.time()
+    db = tmp_path / 'tokenscope' / 'ledger.sqlite3'
+    db.parent.mkdir()
+    with sqlite3.connect(db) as c:
+        c.executescript(core.SCHEMA)
+        for i in range(40):
+            t = now - 3600 + i * 20
+            c.execute('INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                      (f'e{i}', f'r{i}', 'main', 'success', f's{i % 3}', None, None, 'p', 'm', None, None, t, t + 1, 0, None, None, 50_000, 10, 0, 20_000, None))
+    s = op.Snapshot(tmp_path, days=7, now=now)  # the one read
+    calls = []
+    real = sqlite3.connect
+    monkeypatch.setattr(sqlite3, 'connect', lambda *a, **k: calls.append(('connect', a)) or real(*a, **k))
+    for name in ('load_requests', '_load_requests', 'load_tool_results', '_load_tool_results', 'load_latency_rows', 'load_sessions', 'ledger_start'):
+        monkeypatch.setattr(sources, name, lambda *a, _n=name, **k: calls.append((_n, a)) or [])
+    for rule in op.RULES:
+        rule(s)
+    d = op.build(None, snap=s, days=7, now=now)
+    op.build(None, snap=s, days=7, now=now, project='nope')
+    assert calls == [] and d['rule_errors'] == []
 
 
 ALL = [v for k, v in sorted(globals().items()) if k.startswith('test_')]
