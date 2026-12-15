@@ -32,6 +32,16 @@ Memory stays roughly flat as data grows because transcripts are streamed line by
 
 `optimise` reads the window once and then runs twelve rules over it in memory. On a real Hermes home (7 days, 12,141 calls, 15 profiles, 3,800 tool results) it took 3.7 s wall and 146 MB peak with `scripts/bench_cli.py`; `profile --days 7` took 3.4 s and 131 MB on the same home. About 3.5 s of that is shared loading: the tool-result scan and shell-command parsing. All twelve rules together take about 0.25 s. A synthetic window of 20,000 calls and 20,000 tool results (`tests/test_optimise.py`) runs the rules in 0.14 s. Semantic-cache simulation is not part of the run (R11). `tokenscope report` now includes the recommendations section, so it pays the same snapshot cost, about 3.5 s on this home. Environment: Windows 11, Python 3.13, laptop NVMe; single runs, not medians.
 
+## Recommendation engine: before and after (rec-intel)
+
+`scripts/bench_optimise.py` times `optimise` per fresh process with snapshot loading and rule execution separated, comparing
+two checkouts interleaved (5 samples, medians). Against the pre-change commit 8bd3351, on synthetic demo homes (Windows 11,
+Python 3.14): loading is unchanged (3.9 s vs 3.8 s for a 56K-call window), but the rules take 54-64% longer (100K demo,
+366-day window: 0.89 s -> 1.46 s) and the process peaks 16% higher (276 MB -> 320 MB). The cost is the two new rules (R13
+latency, R15 tool candidates) and richer R01/R02/R03 evidence; the memory is the per-call latency rows the snapshot now keeps.
+A default 7-day window is unaffected in practice (rules 20-40 ms; load dominates). No rule opens a database: the snapshot is
+the only read (enforced by a test). Full table, noise notes and raw samples: `docs/perf-results/rec-intel/`.
+
 ## Where the time goes
 
 `tools`, `waste` and `profile` need the size of every tool result plus, for results over 20,000 tokens, a scan for identifiers that later turns mention (the "unreferenced" test). That scan reads the result text once and is bounded at 400,000 characters per result. It is now skipped for results outside the requested window, which is why a 7-day `profile` is much faster than a 365-day `waste`. Each distinct line is scanned once, so repeated lines cost nothing: the demo's tool output is highly repetitive, so expect the saving on real output to be smaller. `waste` also loads only the five ledger columns it reads, not every column of every call; `profile` loads the ten it reads (a memory saving only: the time gain of `profile` comes from the command cache). The family of each shell command is worked out once per distinct command text (an LRU of 2,048 texts up to 4,000 characters): a `cProfile` run of `waste` on a real home showed shell-command parsing (`shlex`) as about 80% of the run.
