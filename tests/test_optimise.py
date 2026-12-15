@@ -750,3 +750,14 @@ def test_text_default_shows_groups_and_all_reaches_findings():
     assert len(op.render(d, top=1).split('PROBLEM ')) == 2
     g = d['groups'][0]
     assert op.explain(d, g['id']) is g and op.explain(d, d['findings'][0]['id']) is d['findings'][0]
+
+
+def test_every_emitted_rule_has_declared_meta():
+    """finding() looks up cause/alternatives/risk by rule; a rule added without META would crash only when it fires."""
+    import inspect
+    import re
+    # every rule id passed as the first argument of a `finding(` call, including multi-line calls and the R15 helper
+    emitted = set(re.findall(r"finding\(\s*'(R\d+)'", inspect.getsource(op)))
+    declared = {k.split(':')[0] for k in op.META}
+    assert emitted and emitted <= declared, sorted(emitted - declared)
+    assert {'R13', 'R14', 'R15'} <= declared

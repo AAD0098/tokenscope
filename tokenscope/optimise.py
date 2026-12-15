@@ -336,8 +336,14 @@ META = {
             ['Task mix', 'Several profiles compared: one gap can appear by chance'], 'high'),
     'R12': ('The compression arm met its predeclared margin on the experiment suite.',
             ['The suite does not represent all work'], 'medium'),
+    'R13': ('Not identified: time to first chunk mixes network, provider queueing and prefill, which the client cannot separate.',
+            ['Provider load at that time of day', 'Larger prompts need longer prefill', 'A cold cache'], 'low'),
+    'R14': ('Not identified: the project differs from comparable projects, but the ledger cannot say whether the work or the setup differs.',
+            ['The project has harder tasks', 'Different tool configuration or toolset', 'Too few comparable projects'], 'medium'),
+    'R15': ('Candidate only: a tool pattern repeats or returns oversized results, but whether that was necessary is unknown.',
+            ['The repetition was needed for the task', 'Search arguments are not recorded, so the same size does not prove the same query'], 'low'),
 }
-UNIDENTIFIED = frozenset(('R04:unexplained', 'R06', 'R07', 'R08'))
+UNIDENTIFIED = frozenset(('R04:unexplained', 'R06', 'R07', 'R08', 'R13', 'R14', 'R15'))
 RISKS = ('low', 'medium', 'high')
 
 
@@ -1351,7 +1357,8 @@ def _summarise(g):
     scope = {}
     for f in fs:
         for k, v in f['scope'].items():
-            scope.setdefault(k, set()).update(v if isinstance(v, list) else [v])
+            # group scope values are string lists in the schema; flags such as R15's `candidate` become 'true'/'false'
+            scope.setdefault(k, set()).update(str(x).lower() if isinstance(x, bool) else str(x) for x in (v if isinstance(v, list) else [v]))
     alts = list(p['alternative_explanations'])
     if g['members'] and not confirmed:
         alts.append('The overlap may be coincidence: long sessions contain more of everything, so findings share sessions without sharing a cause')
