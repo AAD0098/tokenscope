@@ -90,6 +90,33 @@
         }
       }
     },
+    "usage_context": {
+      "description": "Additive within v1; null when the window has no calls. Workload in the user's own terms, never money: weighted units per active day against the user's own earlier active days, concentration and weighted units per verified success. `subscription_quota` is always `not_observable`: plan, quota and remaining capacity are not visible, and no figure here is a share of an account limit.",
+      "type": ["object", "null"],
+      "required": ["weighted_units", "active_days", "baseline", "concentration", "verified", "subscription_quota", "note"],
+      "properties": {
+        "weighted_units": { "type": "number" },
+        "active_days": { "type": "integer" },
+        "weighted_per_active_day": { "type": ["number", "null"] },
+        "baseline": {
+          "type": "object",
+          "properties": { "active_days": { "type": "integer" }, "weighted_per_active_day": { "type": ["number", "null"] }, "change_ratio": { "type": ["number", "null"] }, "basis": { "type": "string" } }
+        },
+        "concentration": {
+          "type": "object",
+          "properties": {
+            "sessions": { "type": "integer" }, "top_session_share_of_weighted": { "type": ["number", "null"] },
+            "top_project": { "type": ["string", "null"] }, "top_project_share_of_weighted": { "type": ["number", "null"] }, "attributed_share_of_weighted": { "type": ["number", "null"] }
+          }
+        },
+        "verified": {
+          "type": "object",
+          "properties": { "joined_tasks": { "type": "integer" }, "min_tasks": { "type": "integer" }, "weighted_per_verified_success": { "type": ["number", "null"] } }
+        },
+        "subscription_quota": { "const": "not_observable" },
+        "note": { "type": "string" }
+      }
+    },
     "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
     "groups": {
       "description": "Additive within v1. Findings grouped into problems; every finding is in exactly one group. A group's impact is its primary finding's alone: sizes are never summed.",
@@ -141,7 +168,29 @@
         "intervention_risk": { "enum": ["low", "medium", "high"] },
         "verification_plan": { "type": "object" },
         "additive": { "const": false },
-        "note": { "type": "string" }
+        "note": { "type": "string" },
+        "configuration": {
+          "description": "Additive. Allowlisted Hermes settings (tokenscope/hermesconfig.py) relevant to this finding, read per affected profile. `precise` only when the installed Hermes is the version the key was verified against and every value was read; otherwise `conditional`: check whether the key exists, no instruction. Never applied automatically; `rollback` restores the observed values.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "mode", "observed", "applies_to_profiles", "intervention", "consequences", "verification", "rollback", "verified_against", "automatic"],
+            "properties": {
+              "key": { "type": "string" }, "effect": { "type": "string" }, "mode": { "enum": ["precise", "conditional"] },
+              "hermes_version": { "type": ["string", "null"] }, "verified_against": { "type": "string" },
+              "version_status": { "enum": ["verified", "unverified", "unknown"] }, "documented_in": { "type": "array", "items": { "type": "string" } },
+              "applies_to_profiles": { "type": "array", "items": { "type": "string" } },
+              "observed": {
+                "type": "array",
+                "items": { "type": "object", "required": ["profile", "state"],
+                           "properties": { "profile": { "type": "string" }, "state": { "enum": ["set", "default", "invalid", "unknown"] }, "value": {}, "reason": { "type": "string" } } }
+              },
+              "intervention": { "type": "string" }, "consequences": { "type": "array", "items": { "type": "string" } },
+              "verification": { "type": "string" }, "rollback": { "type": "array", "items": { "type": "string" } },
+              "note": { "type": "string" }, "automatic": { "const": false }
+            }
+          }
+        }
       }
     },
     "finding": {
@@ -182,6 +231,16 @@
             "qualifier": { "enum": ["observed", "estimate", "upper_bound", "simulated", "experimental"] },
             "share_of_window_input": { "type": ["number", "null"] },
             "share_of_window_weighted": { "type": ["number", "null"] },
+            "pressure": {
+              "description": "Additive. What the calls of this finding's own sessions are made of, as shares of their own tokens (known usage only; null = the route does not report that field, never zero). Not a share of any account limit.",
+              "type": "object",
+              "properties": {
+                "basis": { "type": "string" }, "sessions": { "type": "integer" }, "calls": { "type": "integer" },
+                "input_tokens": { "type": "integer" }, "output_tokens": { "type": "integer" },
+                "cache_read_share_of_input": { "type": ["number", "null"] }, "uncached_input_share_of_input": { "type": ["number", "null"] }, "cache_write_share_of_input": { "type": ["number", "null"] },
+                "output_share_of_tokens": { "type": ["number", "null"] }, "top_session_share_of_weighted": { "type": ["number", "null"] }
+              }
+            },
             "basis": { "type": "string" },
             "additive": { "const": false }
           }
@@ -206,7 +265,29 @@
         },
         "limitations": { "type": "array", "items": { "type": "string" } },
         "inspect": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "overlaps_with": { "type": "array", "items": { "type": "string" } }
+        "overlaps_with": { "type": "array", "items": { "type": "string" } },
+        "configuration": {
+          "description": "Additive. Allowlisted Hermes settings (tokenscope/hermesconfig.py) relevant to this finding, read per affected profile. `precise` only when the installed Hermes is the version the key was verified against and every value was read; otherwise `conditional`: check whether the key exists, no instruction. Never applied automatically; `rollback` restores the observed values.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "mode", "observed", "applies_to_profiles", "intervention", "consequences", "verification", "rollback", "verified_against", "automatic"],
+            "properties": {
+              "key": { "type": "string" }, "effect": { "type": "string" }, "mode": { "enum": ["precise", "conditional"] },
+              "hermes_version": { "type": ["string", "null"] }, "verified_against": { "type": "string" },
+              "version_status": { "enum": ["verified", "unverified", "unknown"] }, "documented_in": { "type": "array", "items": { "type": "string" } },
+              "applies_to_profiles": { "type": "array", "items": { "type": "string" } },
+              "observed": {
+                "type": "array",
+                "items": { "type": "object", "required": ["profile", "state"],
+                           "properties": { "profile": { "type": "string" }, "state": { "enum": ["set", "default", "invalid", "unknown"] }, "value": {}, "reason": { "type": "string" } } }
+              },
+              "intervention": { "type": "string" }, "consequences": { "type": "array", "items": { "type": "string" } },
+              "verification": { "type": "string" }, "rollback": { "type": "array", "items": { "type": "string" } },
+              "note": { "type": "string" }, "automatic": { "const": false }
+            }
+          }
+        }
       }
     }
   }

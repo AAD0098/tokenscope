@@ -761,3 +761,94 @@ def test_every_emitted_rule_has_declared_meta():
     declared = {k.split(':')[0] for k in op.META}
     assert emitted and emitted <= declared, sorted(emitted - declared)
     assert {'R13', 'R14', 'R15'} <= declared
+
+
+# ---- subscription wording and metrics (no money, no quota claims) --------------------------------------------------
+# EXPECTED (written before the first run):
+#  W  no string emitted by any rule/group/text view claims money saved, a share of an account limit, remaining quota
+#     or a guaranteed effect; a "reduction/saving estimate" string must say "proxy, not billing" or "observed weighted".
+#  P  14 sessions x (150K call: 149K read, 1K write; 135K call: 20K read, 115K write; 100 output each):
+#     input 285K/session; cache_write 116/285 = 0.407; uncached input 116/285 = 0.407 (writes are all of the uncached input);
+#     output share = 2,800 / (14 x 285,000 + 2,800); sessions=14, equal sessions -> top session share 1/14.
+#     Rows with unknown cache fields give None shares, never 0.
+#  U  7 earlier active days at 1,000 weighted/day-ish and 3 window days at 2x -> change_ratio ~ +1.0; with only 2 earlier
+#     active days -> baseline unstated (None) and the text says so. quota is always 'not_observable'.
+
+BANNED = (r'save \$', r'saves \$', r'you will save', r'guarantee', r'free up (your )?quota', r'frees up', r'\$\s?\d',
+          r'\d\s?% of (your|the) (account|plan|subscription|quota|limit)', r'(prevent|avoid|reduce|eliminate)s? (the )?rate.?limit',
+          r'rate.?limit(ing|s)? will', r'remaining (quota|capacity)', r'exact(ly)? (saving|saved|money|cost)')
+FRAMING = re.compile(r'estimated (reduction|saving)|(reduce|reduction)[sd]? (of|by) ', re.I)
+
+
+def strings_of(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield from strings_of(k)
+            yield from strings_of(x)
+    elif isinstance(v, (list, tuple)):
+        for x in v:
+            yield from strings_of(x)
+
+
+def wording_violations(texts):
+    out = []
+    for s in texts:
+        low = s.lower()
+        denial = 'not visible' in low or 'not observable' in low or 'never' in low or 'no ' in low  # a sentence denying the claim is fine
+        for p in BANNED:
+            if re.search(p, low) and not (denial and p.startswith('remaining')):
+                out.append((p, s[:120]))
+        if FRAMING.search(s) and 'proxy, not billing' not in low and 'observed weighted' not in low:
+            out.append(('estimate without framing', s[:120]))
+    return out
+
+
+def test_wording_guard_over_every_rule_group_and_text_view(monkeypatch):
+    fs = _every_rule_findings(monkeypatch)
+    d = doc_of(busy_snapshot())
+    texts = list(strings_of(fs)) + list(strings_of(d)) + op.render(d, show_all=True).splitlines() + op.render(d).splitlines()
+    for x in fs + d['findings']:
+        texts += op.render_finding(dict(x, priority=1), full=True)
+    for g in d['groups']:
+        texts += op.render_group(g, d, full=True)
+    assert len(texts) > 200
+    assert wording_violations(texts) == []
+    assert wording_violations(['You will save $40 a month.', 'Cuts 12% of your quota.', 'Guaranteed to free up your quota.',
+                               'Estimated reduction of 30%.']) != []  # the guard itself bites
+    assert wording_violations(['Estimated reduction of 30% (observed weighted units, a proxy, not billing).']) == []
+
+
+def test_pressure_breakdown_is_the_findings_own_scope_and_unknown_is_not_zero():
+    rows = []
+    for i in range(14):
+        rows.append(row(f's{i}', 0, T0 + i * 100, 150_000, read=149_000, write=1_000))
+        rows.append(row(f's{i}', 1, T0 + i * 100 + 20, 135_000, read=20_000, write=115_000))
+    d = doc_of(snap(rows=rows))
+    (f,) = [f for f in d['findings'] if f['rule'] == 'R04']
+    p = f['impact']['pressure']
+    assert p['sessions'] == 14 and p['calls'] == 28 and p['input_tokens'] == 14 * 285_000
+    assert p['cache_write_share_of_input'] == round(116 / 285, 4) == p['uncached_input_share_of_input']
+    assert p['output_share_of_tokens'] == round(2_800 / (14 * 285_000 + 2_800), 4) and p['top_session_share_of_weighted'] == round(1 / 14, 4)
+    assert f['impact']['additive'] is False and any('Pressure in these sessions' in x for x in op.render_finding(f))
+    # a route that reports no cache fields: shares unknown, not zero
+    s = snap(rows=[dict(r, cached_input_tokens=None, cache_write_tokens=None) for r in rows])
+    q = op.pressure(s, list(s.by_session))
+    assert q['cache_write_share_of_input'] is None and q['uncached_input_share_of_input'] is None and q['output_share_of_tokens'] > 0
+
+
+def test_usage_context_baseline_is_the_users_own_and_abstains_when_thin():
+    day = 86400
+    win = [row(f'w{i}', 0, NOW - (i + 1) * day, 20_000, read=0, write=0) for i in range(3)]
+    base = lambda n: [row(f'b{i}', 0, NOW - (10 + i) * day, 10_000, read=0, write=0) for i in range(n)]
+    d = doc_of(snap(rows=win, base_rows=base(7)))
+    u = d['usage_context']
+    assert u['active_days'] == 3 and u['baseline']['active_days'] == 7 and u['baseline']['change_ratio'] == pytest.approx(1.0, abs=0.1)
+    assert u['subscription_quota'] == 'not_observable' and 'not visible' in u['note']
+    text = op.render(d)
+    assert 'vs your own 7 earlier active days' in text and 'Subscription quota: not observable' in text and 'proxy, not billing' in text
+    thin = doc_of(snap(rows=win, base_rows=base(2)))
+    assert thin['usage_context']['baseline']['change_ratio'] is None and 'no baseline yet' in op.render(thin)
+    assert doc_of(snap(rows=[]))['usage_context'] is None
+    assert errors(d, SCHEMA) == []

@@ -21,7 +21,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import anomalies, attrib, breakdown, latency, modelcaps, outcomes, profile, sources, summary
+from . import anomalies, attrib, breakdown, hermesconfig, latency, modelcaps, outcomes, profile, sources, summary
 from .diagnose import DEFAULT_WEIGHTS, LABEL, usage_known
 
 SCHEMA = 'tokenscope.recommendations.v1'
@@ -73,6 +73,9 @@ R14_MIN_COMPARABLE = 2
 R14_RATIO = 2.0
 R14_MIN_WRITE_RATE, R14_MIN_WRITE_TOKENS = 0.05, 50_000
 R14_MIN_RESULTS, R14_MIN_MEAN_TOKENS = 10, 1_000
+BASELINE_MIN_DAYS = 3     # usage_context: active days needed before 'change vs your own baseline' is stated
+QUOTA_NOTE = ('Subscription plan, quota and remaining capacity are not visible to TokenScope: every share here is a share of your own '
+              'observed usage, and weighted units are a proxy, not billing.')
 _CTRL = re.compile(r'[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]')
 
 
@@ -138,6 +141,7 @@ class Snapshot:
         self.start = sources.ledger_start(self.home, self.only)
         self.limits = summary.limits(self.home)
         self.caps = modelcaps.load(self.home)
+        self.hcfg = hermesconfig.Reader(self.home)  # allowlisted Hermes settings, read lazily and only when a finding needs one
         self.outcome_note = None
         try:
             self.tasks = outcomes.load_store(self.home, days)[0]
@@ -150,7 +154,7 @@ class Snapshot:
 
     @classmethod
     def of(cls, *, rows=(), meta=None, results=(), failed=(), tasks=(), experiments=(), days=7, now=None, start=None,
-           source='hermes', mult=None, route_limits=None, limits=None, base_rows=(), caps=None, latency_rows=None):
+           source='hermes', mult=None, route_limits=None, limits=None, base_rows=(), caps=None, latency_rows=None, hcfg=None):
         """A snapshot from in-memory data (tests, future adapters): same derived fields as a ledger read."""
         s = cls.__new__(cls)
         s.home, s.days, s.source, s.only = Path('.'), _bound_days(days), source, None
@@ -166,6 +170,7 @@ class Snapshot:
         s.limits = limits or dict(cap=summary.CAP, soon=summary.SOON, now=summary.NOW)
         s.mult, s.route_limits = mult or {}, route_limits or {}
         s.caps = caps or dict(explicit={}, recorded={})
+        s.hcfg = hcfg or hermesconfig.Reader(None)  # tests pass hermesconfig.Reader(<dir>)
         s.tasks, s.outcome_note, s.experiments = list(tasks), None, list(experiments)
         s._derive()
         return s
@@ -352,17 +357,89 @@ def _mkey(rule, scope):
 
 
 def finding(rule, key, *, category, title, status, level, scope, observation, impact, action, reason, tradeoffs,
-            verification, limitations, inspect, sessions=(), mech=()):
+            verification, limitations, inspect, sessions=(), mech=(), configuration=()):
     assert status in TIERS and level in LEVELS
     cause, alts, risk = META[_mkey(rule, scope)]
     kind = KIND_OF[status]
-    return dict(id=_fid(rule, key), rule=rule, category=category, title=title, status=status, kind=kind, evidence_level=level,
-                scope=scope, observation=observation, impact=dict(impact, additive=False),
-                recommendation=dict(action=action, reason=reason, tradeoffs=list(tradeoffs)),
-                possible_cause=cause, alternative_explanations=list(alts),
-                intervention_risk='low' if kind in ('observation', 'evidence_collection') else risk,
-                verification=verification, limitations=list(limitations), inspect=list(inspect),
-                overlaps_with=[], _sessions=sorted(set(sessions)), _mech=sorted(set(mech)))
+    f = dict(id=_fid(rule, key), rule=rule, category=category, title=title, status=status, kind=kind, evidence_level=level,
+             scope=scope, observation=observation, impact=dict(impact, additive=False),
+             recommendation=dict(action=action, reason=reason, tradeoffs=list(tradeoffs)),
+             possible_cause=cause, alternative_explanations=list(alts),
+             intervention_risk='low' if kind in ('observation', 'evidence_collection') else risk,
+             verification=verification, limitations=list(limitations), inspect=list(inspect),
+             overlaps_with=[], _sessions=sorted(set(sessions)), _mech=sorted(set(mech)))
+    if configuration:
+        f['configuration'] = list(configuration)
+    return f
+
+
+def _profiles_of(s, sids):
+    return sorted({r['profile'] for sid in sids for r in s.by_session.get(sid, ())})
+
+
+def _setting(s, profiles, key, change, consequences, verify, lever=lambda v: True):
+    """A configuration block for an allowlisted Hermes setting, or None when it cannot help: no Hermes profile is
+    affected, or every affected profile's value was read and `lever(value)` says it is not what the finding describes."""
+    obs = [o for o in (s.hcfg.observe(p, key) for p in sorted(set(profiles))) if o.get('reason') != 'not_hermes']
+    todo = [o['profile'] for o in obs if o['state'] not in ('set', 'default') or lever(o['value'])]  # profiles where it is the lever
+    return hermesconfig.advise(s.hcfg, todo, key, change, consequences, verify) if todo else None
+
+
+def _settings(*blocks):
+    return [b for b in blocks if b]
+
+
+def pressure(s, sids):
+    """What the calls of these sessions are made of, as shares of THEIR OWN tokens (known usage only; a route that does not
+    report a cache field leaves that share unknown, never zero). A resource profile for people without a per-token bill."""
+    rows = [r for sid in sids for r in s.by_session.get(sid, ()) if usage_known(r)]
+    if not rows:
+        return None
+    inp, out = sum(r['input_tokens'] for r in rows), sum(r['output_tokens'] for r in rows)
+    c = [r for r in rows if r['cached_input_tokens'] is not None]
+    cin, read = sum(r['input_tokens'] for r in c), sum(r['cached_input_tokens'] for r in c)
+    cw = [r for r in c if r['cache_write_tokens'] is not None]
+    sw = {sid: sum(s.w[id(r)] or 0 for r in s.by_session[sid]) for sid in set(sids) if sid in s.by_session}
+    return dict(basis='the sessions this finding describes; shares of their own tokens, not of any account limit',
+                sessions=len(sw), calls=len(rows), input_tokens=inp, output_tokens=out,
+                cache_read_share_of_input=_share(read, cin), uncached_input_share_of_input=_share(cin - read, cin),
+                cache_write_share_of_input=_share(sum(r['cache_write_tokens'] for r in cw), sum(r['input_tokens'] for r in cw)),
+                output_share_of_tokens=_share(out, inp + out),
+                top_session_share_of_weighted=_share(max(sw.values(), default=0), sum(sw.values())) if len(sw) > 1 else None)
+
+
+def usage_context(s):
+    """Subscription-friendly context for the whole window: weighted units per active day against the user's own earlier days,
+    concentration and resource per verified success. Never a money, quota or account-limit figure."""
+    day = lambda r: int(r['started_at'] // 86400)
+    cur = [(r, s.w[id(r)]) for r in s.rows if s.w[id(r)] is not None]
+    cur_days = {day(r) for r, _ in cur}
+    lo = s.since - anomalies.BASELINE_DAYS * 86400
+    base = [(r, attrib.weighted_or_none(r, DEFAULT_WEIGHTS, s.mult, s.meta)) for r in s.all_rows if lo <= r['started_at'] < s.since]
+    base = [(r, w) for r, w in base if w is not None]
+    base_days = {day(r) for r, _ in base}
+    per_day = sum(w for _, w in cur) / len(cur_days) if cur_days else None
+    base_per_day = sum(w for _, w in base) / len(base_days) if len(base_days) >= BASELINE_MIN_DAYS else None
+    sw = {sid: sum(s.w[id(r)] or 0 for r in rs) for sid, rs in s.by_session.items()}
+    proj = defaultdict(float)
+    for sid, w in sw.items():
+        label, attr = s.project_of(sid)
+        if attr != 'unavailable':
+            proj[label] += w
+    top = max(sorted(proj.items()), key=lambda kv: kv[1], default=None)
+    passed = sum(t['passed'] for t in s.joined)
+    return dict(
+        weighted_units=round(s.weighted_total), active_days=len(cur_days),
+        weighted_per_active_day=None if per_day is None else round(per_day),
+        baseline=dict(active_days=len(base_days), weighted_per_active_day=None if base_per_day is None else round(base_per_day),
+                      change_ratio=None if not base_per_day or per_day is None else round(per_day / base_per_day - 1, 3),
+                      basis=f'your own active days in the {anomalies.BASELINE_DAYS} days before this window (same profiles); needs {BASELINE_MIN_DAYS}+ active days'),
+        concentration=dict(sessions=len(sw), top_session_share_of_weighted=_share(max(sw.values(), default=0), s.weighted_total) if len(sw) > 1 else None,
+                           top_project=clean(top[0]) if top else None, top_project_share_of_weighted=_share(top[1], s.weighted_total) if top else None,
+                           attributed_share_of_weighted=_share(sum(proj.values()), s.weighted_total)),
+        verified=dict(joined_tasks=len(s.joined), min_tasks=MIN_TASKS,
+                      weighted_per_verified_success=round(sum(t['cost'] for t in s.joined) / passed, 1) if len(s.joined) >= MIN_TASKS and passed else None),
+        subscription_quota='not_observable', note=QUOTA_NOTE)
 
 
 def _tier_by_share(share):
@@ -676,7 +753,15 @@ def r03_context_growth(s):
                      'No completed compression experiment' if not done else 'See the compression experiment finding'],
         inspect=['tokenscope profile', 'tokenscope context'], sessions=[h['_sid'] for h in hits],
         # sessions where a non-weak trigger fired: the data a declared R03-R04 relationship is checked against
-        mech=[h['_sid'] for h in hits if set(h['triggers']) - {'configured_threshold_only'}])]
+        mech=[h['_sid'] for h in hits if set(h['triggers']) - {'configured_threshold_only'}],
+        configuration=_settings(_setting(
+            s, profiles, 'compression.threshold_tokens',
+            f"Trial: set an absolute compaction cap below the largest observed peak input ({max(h['peak_input'] for h in hits):,} tokens); "
+            'Hermes compacts at the lower of this cap and the ratio threshold.',
+            ['Compaction runs earlier and more often; each one rewrites the history (a cache write) and can lose detail',
+             'The cap is yours to choose: no value is derived from this data'],
+            'Change one profile only. Run the same tasks before and after, then compare weighted units, cache-write tokens and verified outcomes.',
+            lever=lambda v: v is None or v > max(h['peak_input'] for h in hits))))]
 
 
 def r04_cache_rebuilds(s):
@@ -738,8 +823,25 @@ def r04_cache_rebuilds(s):
                                     confounders=['workload changes between periods', 'model or agent upgrades']),
             limitations=[lim, 'Routes that do not report cache writes are not counted'],
             inspect=['tokenscope waste', 'tokenscope profile', 'tokenscope cachebust'],
-            sessions=[sid for sid, _ in g]))
+            sessions=[sid for sid, _ in g], configuration=_r04_settings(s, kind, [sid for sid, _ in g])))
     return out
+
+
+def _r04_settings(s, kind, sids):
+    """Documented Hermes settings that rewrite sent history (and so break the cached prefix); only for compaction/pruning."""
+    if kind != 'context_rewrite':
+        return []
+    ps, ver = _profiles_of(s, sids), 'Change one profile only. Run the same tasks before and after, then compare cache-write tokens, weighted units and verified outcomes.'
+    return _settings(
+        _setting(s, ps, 'compression.proactive_prune_tokens', 'Trial: set to 0 (off). Hermes documents that each committed prune rewrites sent history and breaks the prompt-cache prefix.',
+                 ['Old tool output stays in context and is re-sent on every call until a compaction', 'Context grows faster, so compaction fires sooner'], ver,
+                 lever=lambda v: bool(v)),
+        _setting(s, ps, 'compression.micro_compact', 'Trial: set to false. Hermes documents that every micro-compaction pass rewrites sent history and breaks the cache prefix.',
+                 ['The amortised compression stall returns as larger, less frequent compactions', 'Context carries more raw history'], ver,
+                 lever=lambda v: v is True),
+        _setting(s, ps, 'compression.threshold', 'Trial: raise to 0.8 so compaction fires later (Hermes floors windows below 512K at 0.75; only values above 0.75 override that floor).',
+                 ['Contexts grow larger before compaction, so each call carries more input', 'A later compaction summarises more at once and can lose detail'], ver,
+                 lever=lambda v: v < 0.8))
 
 
 def r05_model_allocation(s):
@@ -795,7 +897,12 @@ def r05_model_allocation(s):
                     action='Run a controlled experiment on matched task types before changing routing.',
                     reason='The target\'s observed pass rate comes from different tasks; the routing gate does not prove transfer',
                     tradeoffs=['Quality on these tasks is unverified'], verification=verify,
-                    limitations=['Simulated, not measured', 'Selection bias: models were chosen for different tasks'], **common)]
+                    limitations=['Simulated, not measured', 'Selection bias: models were chosen for different tasks'],
+                    configuration=_settings(_setting(
+                        s, sorted({r['profile'] for r in s.rows if breakdown._model(r, s.meta) == model}), 'model.default',
+                        f'For the experiment profile only: set the main model to {clean(best["target"])} for the trial run; do not change routing before the experiment passes.',
+                        ['Quality on these tasks is unverified; a cheaper model can need more retries', 'A model switch rebuilds the prompt cache'],
+                        'Run the same task suite on both models, interleaved, and compare weighted units per verified success.')), **common)]
 
 
 def r06_delegation(s):
@@ -824,7 +931,13 @@ def r06_delegation(s):
         limitations=['Similar token use by two agents does not show duplicate work',
                      'Delegation metadata comes from Hermes state.db only'],
         inspect=['tokenscope sessions', 'tokenscope outcomes --by profile'],
-        sessions=[sid for sid in s.by_session if (s.meta.get(sid) or {}).get('parent')])]
+        sessions=[sid for sid in s.by_session if (s.meta.get(sid) or {}).get('parent')],
+        configuration=_settings(_setting(
+            s, _profiles_of(s, [sid for sid in s.by_session if (s.meta.get(sid) or {}).get('parent')]), 'delegation.max_spawn_depth',
+            'Trial: set to 1 (flat delegation: no orchestrator-to-leaf nesting). Hermes notes that each depth level multiplies cost.',
+            ['Tasks that relied on nested orchestration must be done by one level of children or the parent', 'Quality and wall-clock time can change'],
+            'Change one profile only. Run the same task types before and after; compare child sessions, weighted units and verified outcomes.',
+            lever=lambda v: v > 1)))]
 
 
 def r07_failures(s):
@@ -1371,7 +1484,8 @@ def _summarise(g):
         mechanism_status=status, possible_mechanism=MECHANISM_TEXT['confirmed_common_mechanism'] if confirmed else cause,
         alternative_explanations=alts, suggested_intervention=p['recommendation']['action'],
         risks=list(p['recommendation']['tradeoffs']), intervention_risk=p['intervention_risk'], verification_plan=p['verification'],
-        additive=False, note='impact is the primary finding\'s alone; related findings describe the same sessions and are not added')
+        additive=False, note='impact is the primary finding\'s alone; related findings describe the same sessions and are not added',
+        **({'configuration': p['configuration']} if p.get('configuration') else {}))
 
 
 def _finite(v, path='$'):
@@ -1414,6 +1528,10 @@ def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, m
             f['scope'].setdefault('project', clean(label))
             f['scope'].setdefault('project_attribution', attr)
             f['id'] = _fid(f['rule'], f['id'], label.lower())
+    for f in fs:  # resource profile of the finding's own sessions (additive presentation field)
+        p = pressure(s, f['_sessions']) if f['_sessions'] else None
+        if p:
+            f['impact']['pressure'] = p
     _mark_overlaps(fs)
     fs.sort(key=rank_key)
     groups = _group(fs)
@@ -1431,12 +1549,13 @@ def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, m
                observed=dict(calls=len(s.rows), input_tokens=s.input_total, output_tokens=sum(r['output_tokens'] for r in s.rows if usage_known(r)),
                              cache_read_share_of_input=_share(sum(r['cached_input_tokens'] or 0 for r in s.rows if usage_known(r)), s.input_total),
                              weighted_units=round(s.weighted_total)),
+               usage_context=usage_context(s) if s.rows else None,
                coverage=coverage(s), capabilities=capabilities(s), findings=fs, groups=groups,
                conclusion=('no_data' if not s.rows else 'recommendations' if actionable else
                            'observations_only' if fs else 'no_supported_recommendation'),
                rule_errors=errors,
                notes=['impacts are not additive: findings can describe the same calls (see overlaps_with and groups)',
-                      'weighted units are a proxy, not billing; subscription limits are not visible',
+                      'weighted units are a proxy, not billing; subscription plan, quota and remaining capacity are not visible',
                       'nothing is changed or run automatically'])
     if proj is not None:
         doc['project'] = proj
@@ -1482,7 +1601,34 @@ def _impact_line(f):
     share = i.get('share_of_window_input', i.get('share_of_window_weighted'))
     q = _QUAL.get(i['qualifier'], i['qualifier'])
     return (f"{i['metric'].replace('_', ' ')}: {(q + ' ') if q else ''}{_n(i['value'])}"
-            + (f' ({_pct(share)} of window)' if share is not None else ''))
+            + (f' ({_pct(share)} of window)' if share is not None else '')
+            + (' [proxy, not billing]' if 'weighted' in i['metric'] else ''))
+
+
+def _pressure_line(f):
+    p = f['impact'].get('pressure')
+    if not p:
+        return None
+    parts = [(f'cache writes {_pct(p[k])} of input' if k == 'cache_write_share_of_input' else
+              f'uncached input {_pct(p[k])}' if k == 'uncached_input_share_of_input' else f'output {_pct(p[k])} of tokens')
+             for k in ('cache_write_share_of_input', 'uncached_input_share_of_input', 'output_share_of_tokens')]
+    top = p.get('top_session_share_of_weighted')
+    return ('Pressure in these sessions: ' + ' · '.join(parts)
+            + (f'; top session {_pct(top)} of their weighted units' if top is not None else '') + ' (observed)')
+
+
+def _config_lines(f, full):
+    out = []
+    for c in f.get('configuration', ()):
+        obs = ', '.join(f"{o['profile']}: {o['value'] if o['state'] in ('set', 'default') and 'value' in o else o['state']}"
+                        + (' (Hermes default)' if o['state'] == 'default' else '') for o in c['observed'])
+        out.append(f"  Setting {c['key']} [{c['mode']}; Hermes {c['hermes_version'] or 'version unknown'}, verified against {c['verified_against']}]: {obs}")
+        if full or c['mode'] == 'conditional':
+            out += [f"    {c['intervention']}"]
+        if full:
+            out += [f'    risk: {x}' for x in c['consequences']] + [f"    verify: {c['verification']}"]
+            out += [f'    rollback: {x}' for x in c['rollback']] + [f"    {c['note']}"]
+    return out
 
 
 def render_finding(f, full=False):
@@ -1493,7 +1639,11 @@ def render_finding(f, full=False):
     imp = _impact_line(f)
     if imp:
         lines.append(f'  {imp}')
+    pl = _pressure_line(f)
+    if pl:
+        lines.append(f'  {pl}')
     lines += [f"  Evidence: {_LEVEL_TEXT[f['evidence_level']]}", f"  Action: {f['recommendation']['action']}"]
+    lines += _config_lines(f, full)
     if f['recommendation']['tradeoffs']:
         lines.append(f"  Risk: {f['recommendation']['tradeoffs'][0]}")
     if f['overlaps_with']:
@@ -1563,6 +1713,22 @@ def render(doc, top=DEFAULT_TOP, show_all=False):
               f"  Verified outcomes: {c['outcomes']['joined']} joined task(s)" if c['outcomes']['joined'] else '  Verified outcomes: none recorded']
     if c['gaps_over_12h']:
         lines.append(f"  {c['gaps_over_12h']} gap(s) over 12h with no calls (longest {c['longest_gap_hours']}h)")
+    u = doc.get('usage_context')
+    if u:
+        b = u['baseline']
+        lines += ['', 'Workload (your own observed usage)',
+                  f"  {_n(u['weighted_units'])} weighted units (proxy, not billing), {_n(u['weighted_per_active_day'])} per active day over {u['active_days']} day(s)"
+                  + (f"; {b['change_ratio']:+.0%} vs your own {b['active_days']} earlier active days ({_n(b['weighted_per_active_day'])}/day)" if b['change_ratio'] is not None
+                     else '; no baseline yet (needs earlier active days of your own)')]
+        k = u['concentration']
+        if k['top_session_share_of_weighted'] is not None:
+            lines.append(f"  Largest session: {_pct(k['top_session_share_of_weighted'])} of weighted units across {k['sessions']} sessions"
+                         + (f"; largest project {k['top_project']}: {_pct(k['top_project_share_of_weighted'])}" if k['top_project'] else ''))
+        v = u['verified']
+        lines.append(f"  Per verified success: {_n(v['weighted_per_verified_success'])} weighted units" if v['weighted_per_verified_success'] is not None
+                     else f"  Per verified success: not stated ({v['joined_tasks']} of {v['min_tasks']} joined tasks needed)")
+        lines.append('  Subscription quota: not observable here. ' + u['note'])
+        lines.append('')
     fs = doc['findings']
     gs = doc.get('groups') or []
     # default: problems (grouped findings); --all: every individual finding; --explain <id> reaches either

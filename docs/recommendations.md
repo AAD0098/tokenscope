@@ -235,19 +235,56 @@ Schema: [`schemas/recommendations.json`](../schemas/recommendations.json) (`toke
 - New optional `capabilities.<source>` strings: `request_timing`, `pre_generation_delay`, `decode_throughput`, `total_duration`, `tool_time`. New categories: `latency`, `project`, `tool_candidates`.
 - `conclusion`: one of `recommendations`, `observations_only`, `no_supported_recommendation` or `no_data`.
 - Each finding: `id` (`R03-bfbbcd`; stable for the same rule and subject), `rule`, `priority`, `category`, `title`, `status`, `evidence_level`, `scope`, `observation`, `impact`, `recommendation`, `verification`, `limitations`, `inspect`, `overlaps_with`. Additive: `kind`, `possible_cause`, `alternative_explanations`, `intervention_risk`, `group`, `group_relation`.
-- `impact` holds `{metric, value, qualifier, basis, additive:false}`.
+- `impact` holds `{metric, value, qualifier, basis, additive:false}`. Additive: `impact.pressure` (see Subscription wording), top-level `usage_context`, and `configuration` on findings and groups (see Configuration-aware advice).
 - Unknown values are `null`. Non-finite numbers raise an error instead of being written.
 
 New optional fields can be added within v1. Removing or renaming a field needs `v2`.
 
 The dashboard route `GET /api/plugins/tokenscope/optimise?days=7` returns a pre-formatted subset with the top 5 findings; the page performs no calculation. The existing `/recommendations` route and its contract are unchanged.
 
+## Subscription wording
+
+Many users pay a flat subscription (for example Claude Max), not per token. Dollar figures mean nothing to them, and TokenScope cannot see their plan, quota or remaining capacity. So the engine says what it can observe, in their own terms, and says plainly what it cannot:
+
+- **Not observable, stated explicitly.** Every text report and `usage_context.note` says: subscription plan, quota and remaining capacity are not visible; every share is a share of your own observed usage; weighted units are a proxy, not billing. `usage_context.subscription_quota` is always `not_observable`.
+- **Workload, not money** (`usage_context`, shown as "Workload (your own observed usage)"): weighted units, weighted units per active day, the change against *your own* earlier active days (needs 3+ active days in the 28 days before the window, otherwise it says there is no baseline yet), concentration (largest session; largest project, with the attributed share, so unattributed work is visible) and weighted units per verified success (only with 30+ joined tasks).
+- **Pressure breakdown** (`impact.pressure` on each finding that names sessions): the cache-write share of input, the uncached-input share, the cache-read share, the output share of tokens and the top-session share, all of *that finding's own sessions* and from data already in the snapshot. A route that does not report a cache field leaves that share `null`; unknown is never zero. This describes what the calls are made of (cache writes, uncached input and output are the demand a subscription feels), not how close you are to a limit.
+- **Never claimed:** exact money saved, exact remaining capacity, a percentage of an account limit, or any guaranteed effect on rate limiting. Simulated and estimated figures stay labelled (`simulated`, `estimate`, `upper_bound`) and a weighted metric is printed with "proxy, not billing".
+- A test (`test_wording_guard_over_every_rule_group_and_text_view`) scans every string emitted by every rule, group and text view for banned claims (`save $`, `you will save`, `guaranteed`, `free up your quota`, `remaining quota`, a percentage of an account/plan/quota, `$<amount>`) and requires that any "estimated reduction/saving" wording carries the "proxy, not billing" or "observed weighted" framing.
+
+## Configuration-aware advice
+
+Some findings can point at a real Hermes setting. `tokenscope/hermesconfig.py` reads a **fixed allowlist** of keys from each affected profile's `config.yaml` and nothing else. A finding names a setting only if the key is in that allowlist; it then states the observed value per profile, the proposed trial, the negative consequences, how to verify and how to roll back. Nothing is applied: `tokenscope` never edits Hermes configuration, it prints commands for you to run.
+
+Verified against **Hermes 1.0.4** (`hermes --version`; installed copy: `hermes_cli/config_defaults.py` `DEFAULT_CONFIG`, `apps/docs/content/en/user-guide/configuration.mdx` and the pages named below):
+
+| Key | Used by | Evidence |
+| --- | --- | --- |
+| `compression.threshold` (ratio, default 0.5) | R04 `context_rewrite` | `config_defaults.py` (`compression.threshold` and its comment on the 0.75 small-window floor); `configuration.mdx` (`compression:` block, threshold 0.50) |
+| `compression.threshold_tokens` (tokens or null) | R03 | `config_defaults.py`; `configuration.mdx` (absolute cap, the lower of cap and ratio applies) |
+| `compression.proactive_prune_tokens` (tokens, 0 = off) | R04 `context_rewrite` | `config_defaults.py`; `configuration.mdx` ("each committed prune rewrites already-sent history and breaks the prompt cache") |
+| `compression.micro_compact` (bool) | R04 `context_rewrite` | `config_defaults.py` (its comment: every pass rewrites sent history and breaks the prompt-cache prefix; points to `developer-guide/micro-compaction.md`, not read in full) |
+| `delegation.max_spawn_depth` (count, default 1) | R06 | `config_defaults.py` ("each level multiplies cost") |
+| `model.default` (name; legacy `model: <name>` also read) | R05 experiment | `config_defaults.py`; `integrations/providers.md`; `hermes_cli/config.py` |
+
+Rules for a finding that carries a `configuration` entry (additive field on findings and on the group's primary):
+
+- **Precise** (`mode: precise`) only when the installed Hermes version (read from `<home>/hermes-agent/install-stamp.json` `baseVersion`) equals the verified version **and** every affected profile's value was read. The entry lists `observed` per profile (`set`, `default`, `invalid` or `unknown`), `intervention`, `consequences`, `verification` and `rollback`.
+- **Conditional** (`mode: conditional`) when the version is different or unknown, or the file is missing, unreadable, malformed, oversized or the value is not a valid scalar. The text is then "Check whether your Hermes version exposes `<key>` ...", no value is proposed and there is nothing to roll back.
+- A key appears only for the profiles where it is the lever: a setting that is already off (for example `proactive_prune_tokens: 0`) is not recommended. Each profile has its own `config.yaml` (`<home>/config.yaml` for `default`, `<home>/profiles/<name>/config.yaml` otherwise); one profile's value never stands for another's. Claude Code and SDK agents have no Hermes configuration, so they get no entry.
+- **Rollback**: `hermes [-p <profile>] config set <key> <previous value>`, or `hermes [-p <profile>] config unset <key>` when the key was not set. `hermes config set` refuses unknown keys under a known section (without `--force`), a second guard against invented keys. Record the observed value before changing anything.
+- Hermes picks up `compression.*` and `model.context_length` edits on the next message of a running gateway (`configuration.mdx`), so a trial takes effect without a restart; roll back the same way.
+
+Privacy of the reader: it opens only `config.yaml` (of the profile in question) and `install-stamp.json`, reading at most 256 KiB; it never opens `.env`, `auth.json` or any other file; every line that is not an allowlisted key is discarded while scanning and is never stored, returned or logged, so `api_key`, token, `base_url`, provider and auth sections cannot appear in any output. Values are type-checked (ratio, token count, flag, a plain model name); anything else is `invalid` and not echoed. The parser is a minimal YAML subset (block mappings and scalars); a file it cannot read with certainty is reported as unreadable, never guessed. Commands in `rollback` are built from the profile name (`[a-z0-9_-]`), an allowlisted key and a type-checked value only.
+
+Not in the allowlist, on purpose: `toolsets` (documented, but no rule can yet justify a change), `compression.enabled`, `delegation.model`, `delegation.max_concurrent_children`, anything credential- or endpoint-related.
+
 ## Privacy and security
 
 - Read-only SQLite access, no writes, no network, no model calls, no subprocesses (a test fails if `subprocess` is called).
 - Tool, profile, model, error and file names are untrusted. `optimise.clean` replaces control, bidi and line-separator characters and caps length for terminal and JSON output. The HTML report escapes every cell, and the dashboard renders text nodes only.
 - Scope never contains paths or raw session ids. Sessions appear as 8-character sha256 prefixes and files as base names only (R02 `worst_file`).
-- Suggested commands are constants in the code, never built from log text.
+- Suggested commands are constants in the code, never built from log text. The only built commands are the configuration `rollback` strings (see Configuration-aware advice): a validated profile name, an allowlisted key and a type-checked value.
 
 ## Troubleshooting
 
