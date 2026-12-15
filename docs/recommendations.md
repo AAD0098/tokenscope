@@ -59,7 +59,7 @@ ledger + state.db + tool results + outcomes + compression experiments   (read on
 | --- | --- | --- | --- | --- |
 | R01 | `tool_output` | a tool returned >= 3 results over 20K est. tokens, **or** (>= 10 results, mean >= 1K est. tokens, re-read exposure >= 2.5% of window input; at most 2 such tools) | observed (inferred when the "unreferenced" heuristic fired) | `attrib.tool_group`, tool-result loader |
 | R02 | `repeated_reads` | >= 10 re-reads of a file in one session with **identical** size and no compaction boundary in between | inferred | `attrib.READ_TOOLS` |
-| R03 | `context_growth` | a session with >= 10 main calls at/above the hand-off threshold (`limits.json` `handoff_soon`, default 120K) | observed | `summary.limits` |
+| R03 | `context_growth` | a session with >= 10 main calls where, per call and against that call's own model capacity: `pressure_uncached` (>= 10 calls at >= 50% of capacity, >= 50% of their input uncached) or `growth_rewrites` (>= 25% of transitions break the cached prefix, >= 50% uncached input, last input >= 2x first and >= 2K tokens/call growth; works below any threshold). With unknown capacity: `configured_threshold_only` (>= 10 calls at/above `handoff_soon`, mostly uncached), labelled `inferred`. See [R03](#r03-model-aware-context) | observed (inferred when only the configured threshold fired) | `modelcaps`, `summary.limits` |
 | R04 | `cache_rebuilds` | >= 10 rebuilds (>= 30K cache-write tokens) in one association: after an idle gap (> 5 min), or with no gap, no model switch and no context drop | observed (idle) / inferred (unexplained) | `profile._rebuilds` |
 | R05 | `model_allocation` | one model >= 50% of weighted units | insufficient evidence below 30 joined outcomes; else counterfactual: simulated, or "keep" | `counterfactual.compare`, `outcomes.join` |
 | R06 | `delegation` | >= 5 child sessions carrying >= 25% of weighted units | observed (overhead, not waste) | state.db `parent_session_id` |
@@ -71,6 +71,13 @@ ledger + state.db + tool results + outcomes + compression experiments   (read on
 | R12 | `context_compression` | a **completed** `compress-experiment` recommends an arm (non-inferior within its predeclared margin) | experimentally verified | `compressexp.report` (max 5 experiments) |
 
 R11 is deliberately deferred: running it would make the default command slow and depend on prompt text. Latency is reported in coverage as not assessed; `tokenscope latency` has the numbers.
+
+
+### R03: model-aware context
+
+Capacity comes only from (1) `limits.json` `"context_windows": {"<exact model name>": tokens}` (`explicit`, wins) and (2) Hermes' `context_length_cache.yaml` (`recorded`; one field, no credentials; a model with conflicting values is unknown). Matching is exact; no prefix or family guessing. Otherwise `unknown`. Capacity is resolved per call, so model switches and mixed-capacity sessions are judged call by call; a cache break at a model switch is R04's, not a rewrite.
+
+Separate metrics, none alone a verdict: absolute input tokens; pressure (input / capacity, only when known); the configured `handoff_soon` threshold; uncached input (input minus cache read); cache read and write; growth per call; rebuild and drop frequency. A large, stable, heavily cached context does not fire, and no finding recommends compaction because of a token count. Each finding names the firing metric in `observation.triggers` and each top session's `triggers`; `capacity_sources` counts explicit/recorded/unknown sessions. Fields are additive within `tokenscope.recommendations.v1`.
 
 ### Why the old summary fallback changed
 

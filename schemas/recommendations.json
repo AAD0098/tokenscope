@@ -92,7 +92,7 @@
           "description": "Names only (tool, profile, model, association); never paths or raw session ids.",
           "properties": { "source": { "type": "string" } }
         },
-        "observation": { "type": "object", "description": "Rule-specific supporting metrics and sample sizes; unknown values are null." },
+        "observation": { "type": "object", "description": "Rule-specific supporting metrics and sample sizes; unknown values are null. R03 (additive, within v1): `triggers` {pressure_uncached, growth_rewrites, configured_threshold_only} session counts, `capacity_sources` {explicit, recorded, unknown} session counts, `trigger_basis`, and per top session `triggers`, `peak_pressure` (input/capacity, null when capacity unknown), `uncached_share`, `growth_per_call`, `rebuilds`, `rebuild_rate`, `cache_write_tokens`, `capacity_sources`." },
         "impact": {
           "type": "object",
           "required": ["metric", "value", "qualifier", "basis", "additive"],

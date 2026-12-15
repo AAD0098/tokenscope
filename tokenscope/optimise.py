@@ -19,7 +19,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import anomalies, attrib, breakdown, outcomes, profile, sources, summary
+from . import anomalies, attrib, breakdown, modelcaps, outcomes, profile, sources, summary
 from .diagnose import DEFAULT_WEIGHTS, LABEL, usage_known
 
 SCHEMA = 'tokenscope.recommendations.v1'
@@ -36,7 +36,12 @@ R01_MEAN_MIN = 1_000      # ... a mean result >= 1K est. tokens (many small resu
 R01_MAX_VOLUME = 2        # at most this many tools flagged on volume alone
 R01_VOLUME_MIN_N = 10     # volume needs recurrence: one huge result is not a pattern
 R02_MIN_REPEATS = 10      # same-size re-reads of one file in one session, not across a compaction
-R03_MIN_CALLS_OVER = 10   # calls at/above the hand-off threshold in one session
+R03_MIN_CALLS = 10        # main calls with known input in one session before R03 judges it
+R03_PRESSURE = 0.5        # input / model capacity at or above this = context pressure (needs a known capacity)
+R03_UNCACHED = 0.5        # share of input not read from cache: the context is being re-sent/rewritten, not reused
+R03_REBUILD_RATE = 0.25   # share of call-to-call transitions that break the cached prefix (same model, no idle gap)
+R03_GROWTH_RATIO, R03_MIN_GROWTH = 2.0, 2_000  # last input >= 2x first and >= 2K more tokens per call
+IDLE = 300                # gap (s) after which a cache break is expiry (R04), not a rewrite
 DROP = 0.6                # input below 60% of the previous call = context dropped (compaction or hand-off)
 R04_TREATMENT = dict(idle='related work batched into fewer, denser sessions', context_rewrite='less frequent, larger compaction',
                      unexplained='stable prompt prefix (fixed toolset, injected context appended, not inserted)')
@@ -111,6 +116,7 @@ class Snapshot:
         self.failed = [r for r in sources.load_latency_rows(self.home, self.only, self.since) if r['outcome'] != 'success']
         self.start = sources.ledger_start(self.home, self.only)
         self.limits = summary.limits(self.home)
+        self.caps = modelcaps.load(self.home)
         self.outcome_note = None
         try:
             self.tasks = outcomes.load_store(self.home, days)[0]
@@ -123,7 +129,7 @@ class Snapshot:
 
     @classmethod
     def of(cls, *, rows=(), meta=None, results=(), failed=(), tasks=(), experiments=(), days=7, now=None, start=None,
-           source='hermes', mult=None, route_limits=None, limits=None, base_rows=()):
+           source='hermes', mult=None, route_limits=None, limits=None, base_rows=(), caps=None):
         """A snapshot from in-memory data (tests, future adapters): same derived fields as a ledger read."""
         s = cls.__new__(cls)
         s.home, s.days, s.source, s.only = Path('.'), _bound_days(days), source, None
@@ -137,6 +143,7 @@ class Snapshot:
         s.start = start if start is not None else min((r['started_at'] for r in s.all_rows), default=None)
         s.limits = limits or dict(cap=summary.CAP, soon=summary.SOON, now=summary.NOW)
         s.mult, s.route_limits = mult or {}, route_limits or {}
+        s.caps = caps or dict(explicit={}, recorded={})
         s.tasks, s.outcome_note, s.experiments = list(tasks), None, list(experiments)
         s._derive()
         return s
@@ -354,45 +361,89 @@ def _main_calls(rows):
                   key=lambda r: (r['started_at'] or 0, r['ended_at'] or 0))
 
 
+def _r03_session(calls, caps, soon):
+    """Per-call metrics for one session; capacity and pressure are resolved per call (model switches, capacity changes)."""
+    res = [modelcaps.resolve(caps, r['model']) for r in calls]
+    pressure = [r['input_tokens'] / c if c else None for r, (c, _) in zip(calls, res)]
+    cached = [r for r in calls if r['cached_input_tokens'] is not None]
+    rebuilds = drops = 0
+    for a, b in zip(calls, calls[1:]):
+        drops += b['input_tokens'] < DROP * a['input_tokens']
+        gap = b['started_at'] - (a['ended_at'] or a['started_at'])
+        if (a['model'] or '') == (b['model'] or '') and gap <= IDLE and b['cached_input_tokens'] is not None \
+                and b['cached_input_tokens'] < 0.5 * a['input_tokens']:
+            rebuilds += 1  # same model, no idle gap, prefix not read back: history was rewritten
+    n, first, last = len(calls), calls[0]['input_tokens'], calls[-1]['input_tokens']
+    tot = sum(r['input_tokens'] for r in cached)
+    m = dict(calls=n, first_input=first, peak_input=max(r['input_tokens'] for r in calls), last_input=last,
+             growth_per_call=round((last - first) / (n - 1)), drops=drops, rebuilds=rebuilds, rebuild_rate=round(rebuilds / (n - 1), 3),
+             uncached_share=_share(sum(r['input_tokens'] - r['cached_input_tokens'] for r in cached), tot),
+             cache_write_tokens=sum(r['cache_write_tokens'] or 0 for r in cached),
+             peak_pressure=max((p for p in pressure if p is not None), default=None),
+             capacity_sources=sorted({lab for _, lab in res}))
+    hot = [r for r, p in zip(calls, pressure) if p is not None and p >= R03_PRESSURE]
+    over = [r for r in calls if r['input_tokens'] >= soon]
+    unc = lambda rs: _share(sum(r['input_tokens'] - r['cached_input_tokens'] for r in rs if r['cached_input_tokens'] is not None),
+                            sum(r['input_tokens'] for r in rs if r['cached_input_tokens'] is not None))
+    trig = []
+    if len(hot) >= R03_MIN_CALLS and (unc(hot) or 0) >= R03_UNCACHED:
+        trig.append('pressure_uncached')  # >= 10 calls at >= 50% of their own model's capacity, mostly uncached
+    if (m['uncached_share'] or 0) >= R03_UNCACHED and m['rebuild_rate'] >= R03_REBUILD_RATE \
+            and last >= R03_GROWTH_RATIO * first and m['growth_per_call'] >= R03_MIN_GROWTH:
+        trig.append('growth_rewrites')  # growing fast while the cached prefix keeps breaking; independent of capacity
+    if not trig and len(over) >= R03_MIN_CALLS and any(lab == modelcaps.UNKNOWN for _, lab in res) \
+            and (unc(over) or 0) >= R03_UNCACHED:
+        trig.append('configured_threshold_only')  # capacity unknown: weaker evidence, labelled as such
+    m.update(pressure_calls=len(hot), threshold_calls=len(over), uncached_share_pressure_calls=unc(hot))
+    return m, trig, over
+
+
 def r03_context_growth(s):
     soon, cap = s.limits['soon'], s.limits['cap']
-    hits, carried_w, carried_tok, read_tok = [], 0.0, 0, 0
+    hits, carried_w, carried_tok, read_tok, nover = [], 0.0, 0, 0, 0
     for sid, rs in s.by_session.items():
         calls = _main_calls(rs)
-        over = [r for r in calls if r['input_tokens'] >= soon]
-        if len(over) < R03_MIN_CALLS_OVER:
+        if len(calls) < R03_MIN_CALLS:
             continue
-        drops = sum(b['input_tokens'] < DROP * a['input_tokens'] for a, b in zip(calls, calls[1:]))
-        carried_w += sum(s.w[id(r)] or 0 for r in over)
+        m, trig, over = _r03_session(calls, s.caps, soon)
+        if not trig:
+            continue
+        carried_w += sum(s.w[id(r)] or 0 for r in calls)
         carried_tok += sum(r['input_tokens'] for r in over)
         read_tok += sum(r['cached_input_tokens'] or 0 for r in over)
-        hits.append(dict(session=sources.sid8(sid), profile=clean(rs[0]['profile']), first_input=calls[0]['input_tokens'],
-                         peak_input=max(r['input_tokens'] for r in calls), calls_over_threshold=len(over),
-                         context_drops=drops, hours=round(((calls[-1]['ended_at'] or calls[-1]['started_at']) - calls[0]['started_at']) / 3600, 1),
-                         _sid=sid))
+        nover += len(over)
+        hits.append(dict(session=sources.sid8(sid), profile=clean(rs[0]['profile']), triggers=trig,
+                         hours=round(((calls[-1]['ended_at'] or calls[-1]['started_at']) - calls[0]['started_at']) / 3600, 1),
+                         calls_over_threshold=len(over), context_drops=m['drops'], _sid=sid, **m))
     if not hits:
         return []
-    hits.sort(key=lambda h: (-h['calls_over_threshold'], h['session']))
+    hits.sort(key=lambda h: (h['triggers'] == ['configured_threshold_only'], -h['rebuilds'], h['session']))
     share = _share(carried_w, s.weighted_total)
     profiles = sorted({h['profile'] for h in hits})
     done = [e for e in s.experiments if e[1] and any(c.get('recommended') for c in e[1]['comparisons'])]
+    counts = {t: sum(t in h['triggers'] for h in hits) for t in ('pressure_uncached', 'growth_rewrites', 'configured_threshold_only')}
+    weak = all(h['triggers'] == ['configured_threshold_only'] for h in hits)
     return [finding(
-        'R03', 'context', category='context_growth', title='Long sessions keep working above the hand-off threshold',
-        status=_tier_by_share(share), level='observed', scope=dict(source=s.source, profiles=profiles),
-        observation=dict(sessions=len(hits), calls_over_threshold=sum(h['calls_over_threshold'] for h in hits),
-                         threshold_tokens=soon, configured_cap=cap, input_tokens_in_those_calls=carried_tok,
+        'R03', 'context', category='context_growth',
+        title='Context is growing or being re-sent uncached' if not weak else 'Large uncached context, capacity unknown (configured threshold only)',
+        status=_tier_by_share(share), level='inferred' if weak else 'observed', scope=dict(source=s.source, profiles=profiles),
+        observation=dict(sessions=len(hits), triggers=counts, capacity_sources={
+                             lab: sum(lab in h['capacity_sources'] for h in hits) for lab in (modelcaps.EXPLICIT, modelcaps.RECORDED, modelcaps.UNKNOWN)},
+                         trigger_basis='the metric that fired is in each top session\'s `triggers`; absolute token count alone never fires',
+                         calls_over_threshold=nover, threshold_tokens=soon, configured_cap=cap, input_tokens_in_those_calls=carried_tok,
                          cache_read_share_of_those_calls=_share(read_tok, carried_tok),
                          context_drops_observed=sum(h['context_drops'] for h in hits),
                          top_sessions=[{k: v for k, v in h.items() if k != '_sid'} for h in hits[:5]], window_days=s.days),
         impact=dict(metric='weighted_units', value=round(carried_w), qualifier='observed', share_of_window_weighted=share,
-                    basis='weighted units (proxy, not billing) of calls at/above the threshold; not an avoidable amount'),
-        action='For these profiles, compare handing off near the threshold with continuing, on the same tasks.',
-        reason='Every call above the threshold re-sends a large context; most of it is cache reads, so the proxy cost is lower than the token count',
+                    basis='weighted units (proxy, not billing) of the flagged sessions\' calls; not an avoidable amount'),
+        action='For these profiles, find what rewrites the history (pruning, injected context, history edits) and compare a steadier prefix or a hand-off with continuing, on the same tasks.',
+        reason='Triggered by growth, cache rewrites or capacity pressure with mostly uncached input, not by token count; a large stable cached context is not flagged',
         tradeoffs=['A hand-off loses context and starts a new cache (a cache write)', 'Task continuity can suffer; quality must be checked'],
-        verification=experiment('paired_configuration_comparison', 'continue long sessions', 'hand-off note at the threshold, or a compression arm',
+        verification=experiment('paired_configuration_comparison', 'continue long sessions', 'steadier prefix, hand-off note, or a compression arm',
                                 commands=['tokenscope compress-experiment --help', 'tokenscope context'],
                                 confounders=['long sessions are often the hardest tasks', 'cache warmth', 'task mix']),
-        limitations=['The threshold is the configured meter cap, not the provider context window',
+        limitations=['Capacity comes only from limits.json `context_windows` or Hermes\' recorded context_length_cache; exact model names, never inferred',
+                     'configured_threshold_only triggers use the meter threshold, not the provider window: lower evidence',
                      'Large context can be necessary for the task',
                      'No completed compression experiment' if not done else 'See the compression experiment finding'],
         inspect=['tokenscope profile', 'tokenscope context'], sessions=[h['_sid'] for h in hits])]

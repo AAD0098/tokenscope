@@ -149,13 +149,8 @@ def test_r02_identical_repeats_are_a_potential_inefficiency_only():
 
 # ---- R03 context growth -----------------------------------------------------------------------------------------
 
-def test_r03_flags_sustained_large_context_with_cache_share_and_tradeoffs():
-    (f,) = op.r03_context_growth(snap(rows=long_session('a', n=12)))
-    o = f['observation']
-    assert o['sessions'] == 1 and o['calls_over_threshold'] == 12 and o['cache_read_share_of_those_calls'] > 0.9
-    assert any('cache write' in t for t in f['recommendation']['tradeoffs'])
-    assert f['verification']['method'] == 'paired_configuration_comparison' and f['verification']['automatic'] is False
-    assert re.fullmatch(r'[0-9a-f]{8}', o['top_sessions'][0]['session'])  # sid8 hash, never the raw id
+def test_r03_large_stable_cached_session_no_longer_fires_on_token_count():
+    assert op.r03_context_growth(snap(rows=long_session('a', n=12))) == []  # 130K, 99% cached: not a finding
 
 
 def test_r03_short_spikes_or_small_sessions_are_normal_workload():
@@ -285,7 +280,8 @@ def test_r12_only_completed_experiments_are_verified():
 # ---- engine: ranking, overlaps, abstention, determinism, contract --------------------------------------------------
 
 def busy_snapshot():
-    rows = long_session('a', n=15) + rebuild_session('b', 12, gap=900, start=T0 + 40_000)
+    uncached = [row('a', i, T0 + 30 * i, 130_000 + i) for i in range(15)]  # R03: unknown capacity, re-sent uncached
+    rows = uncached + rebuild_session('b', 12, gap=900, start=T0 + 40_000)
     rs = [result('a', 'mcp__docs__fetch', 120_000, T0 + i, later=5) for i in range(4)]
     rs += [result('a', 'read_file', 8_000, T0 + 100 + i, path='x.py') for i in range(12)]
     return snap(rows=rows, results=rs)
