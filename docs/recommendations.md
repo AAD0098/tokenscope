@@ -11,6 +11,7 @@ tokenscope optimise --profile coder     # one profile (repeatable)
 tokenscope optimise --explain R03       # full evidence, risks and verification plan (finding id or rule)
 tokenscope optimise --json              # tokenscope.recommendations.v1, schemas/recommendations.json
 tokenscope optimise --source all        # add Claude Code transcripts as a tool-result source
+tokenscope optimise --project myrepo    # one project (directory base name); unattributable work is reported, never assigned
 ```
 
 Example output on the synthetic demo home (`tokenscope demo --out demo --days 365 --seed 1`, then `tokenscope optimise --home demo`), cut to the first finding:
@@ -58,7 +59,7 @@ ledger + state.db + tool results + outcomes + compression experiments   (read on
 | Rule | Category | Fires when | Evidence | Reuses |
 | --- | --- | --- | --- | --- |
 | R01 | `tool_output` | a tool returned >= 3 results over 20K est. tokens, **or** (>= 10 results, mean >= 1K est. tokens, re-read exposure >= 2.5% of window input; at most 2 such tools) | observed (inferred when the "unreferenced" heuristic fired) | `attrib.tool_group`, tool-result loader |
-| R02 | `repeated_reads` | >= 10 re-reads of a file in one session with **identical** size and no compaction boundary in between | inferred | `attrib.READ_TOOLS` |
+| R02 | `repeated_reads` | >= 10 re-reads of a file in one session with **identical** size, no compaction boundary and no write/edit tool call in between (see [R02](#r02-repeated-reads-what-is-and-is-not-counted)) | inferred; `insufficient_evidence` (observation) when fewer than 10 are free of a command-running tool in between | `attrib.READ_TOOLS` |
 | R03 | `context_growth` | a session with >= 10 main calls where, per call and against that call's own model capacity: `pressure_uncached` (>= 10 calls at >= 50% of capacity, >= 50% of their input uncached) or `growth_rewrites` (>= 25% of transitions break the cached prefix, >= 50% uncached input, last input >= 2x first and >= 2K tokens/call growth; works below any threshold). With unknown capacity: `configured_threshold_only` (>= 10 calls at/above `handoff_soon`, mostly uncached), labelled `inferred`. See [R03](#r03-model-aware-context) | observed (inferred when only the configured threshold fired) | `modelcaps`, `summary.limits` |
 | R04 | `cache_rebuilds` | >= 10 rebuilds (>= 30K cache-write tokens) in one association: after an idle gap (> 5 min), or with no gap, no model switch and no context drop | observed (idle) / inferred (unexplained) | `profile._rebuilds` |
 | R05 | `model_allocation` | one model >= 50% of weighted units | insufficient evidence below 30 joined outcomes; else counterfactual: simulated, or "keep" | `counterfactual.compare`, `outcomes.join` |
@@ -69,8 +70,52 @@ ledger + state.db + tool results + outcomes + compression experiments   (read on
 | R10 | `quality_adjusted` | below 30 joined outcomes: always, as "collect evidence"; otherwise when two profiles' bootstrap CIs of weighted-per-success do not overlap | insufficient evidence / inferred | `outcomes.grouped` |
 | R11 | `semantic_cache` | **not in the fast report.** `cache-sim` scans request text and is not bounded enough for a default run; `coverage.not_assessed` says so | | `tokenscope cache-sim` |
 | R12 | `context_compression` | a **completed** `compress-experiment` recommends an arm (non-inferior within its predeclared margin) | experimentally verified | `compressexp.report` (max 5 experiments) |
+| R13 | `latency` | a comparable group (same source, model, prompt-size bucket and cache state) has >= 30 timed calls and its median time to first chunk is >= 50% of its median total duration | observed (never `investigate`) | `latency.classify`, the shared snapshot's latency rows |
+| R14 | `project` | **`--project` only.** The project's attribution is reliable (>= 80% of the window's calls attributed, >= 30 calls, >= 2 comparable projects with >= 30 calls) and its cache-write share of input is >= 2x the comparables' median (and >= 5%, >= 50K tokens), or its mean tool result is >= 2x theirs (>= 1K est. tokens, >= 10 results each) | observed when attribution is `explicit`, inferred when `inferred` | `attrib.project_key` |
+| R15 | `tool_candidates` | a **candidate** only: >= 10 identical-size broad search results (no write/edit between); or >= 3 results over 20K est. tokens of one tool each followed by a compaction boundary; or >= 5 web/fetch results over 8K est. tokens | inferred (never `investigate`) | tool-result loader |
 
-R11 is deliberately deferred: running it would make the default command slow and depend on prompt text. Latency is reported in coverage as not assessed; `tokenscope latency` has the numbers.
+R11 is deliberately deferred: running it would make the default command slow and depend on prompt text. `tokenscope latency` has the full per-model percentiles; R13 only reports where the time of comparable calls goes.
+
+### Tool exposure: what is and is not known
+
+R01 (and R15) report **upper-bound context exposure**: result chars/4 x later assistant turns. It is not savings and not provider token accounting. Where the ledger has the later calls of the same session, `observation.exposure_split` apportions that exposure by each later call's recorded cache fields into `cache_read_tokens`, `cache_write_tokens` and `uncached_tokens`, assuming the result is spread evenly through the prompt (an apportionment, not a measurement). Whatever cannot be joined is `unattributed_tokens`: no ledger session (a Claude Code subagent), fewer ledger calls than transcript turns, or cache fields not reported. `observation.compaction` counts results followed by a compaction boundary (exposure stops there) against results with none seen (exposure runs to the session end: an upper bound). `observation.attribution_impossible` lists what is never known: which later calls used the result, and whether the same information was fetched again.
+
+### R02: repeated reads, what is and is not counted
+
+For each pair of consecutive reads of one path in one session:
+
+| Between the reads | Counted as |
+| --- | --- |
+| a compaction boundary | excluded: a legitimate re-read (`possibly_across_compaction_excluded`) |
+| a write/edit tool call (`Edit`, `Write`, `write_file`, `patch`, ...) in the session | excluded (`after_write_or_edit_tool_excluded`). The edit's target file is not recorded, so any such call counts |
+| a different size | excluded (`different_size_repeats_excluded`): a different range **or** a changed file; the two are indistinguishable |
+| unknown order (no timestamp) | excluded (`order_unknown_excluded`) |
+| identical size | candidate. `identical_size_no_command_between` counts the ones with no command-running tool between; `identical_size_after_shell_command` the rest (the command may have edited the file) |
+
+Identical size never proves identical content, and a repeated path is never called waste by itself. The finding is `inferred` with at least 10 candidates free of a command in between, otherwise `insufficient_evidence` and an observation. Repeated broad searches (`repeated_discovery_same_size`) are counted the same way; search arguments are not recorded, so same size does not prove the same query. They are surfaced only as R15 candidates.
+
+### R13: latency, and per-source availability
+
+Each source reports what timing it has in `capabilities.<source>` (computed per window, never assumed):
+
+| Level | Hermes | Claude Code (ingested) | SDK / OTLP |
+| --- | --- | --- | --- |
+| `request_timing`, `pre_generation_delay` (time to first chunk) | `available` for calls with a `request_timing` row (0.6+), else `partial`/`unavailable` | `unavailable`: transcripts hold message timestamps, no request start or end | `unavailable` unless rows carry timing |
+| `decode_throughput` (output tokens/s over first chunk to end) | needs the decode interval (>= 0.2 s) **and** output tokens | `unavailable` | same |
+| `total_duration` | where `ended_at` is recorded | `unavailable` | where recorded |
+| `tool_time` | `unavailable` | `unavailable` | `unavailable` (no source records when a tool started or finished) |
+
+Rules: time to first chunk (pre-generation delay), total duration and tool time are separate quantities and never merged. Output tokens/s is the decode rate only when the decode interval and token counts exist for >= 30 calls of the group; otherwise the group reports `basis: broader_total_duration_proxy` (tokens over total duration, which includes the wait and so understates decode speed). Retried calls are left out. Groups below 30 calls, and groups where decoding dominates, produce nothing. R13 never says another model or provider would be faster: it compares only a model's own calls, by prompt size and cache state.
+
+### Project scope (`--project`)
+
+`tokenscope optimise --project NAME` runs every rule on one project's sessions (reusing the already loaded snapshot) and adds R14. NAME is a directory base name as `tokenscope projects` lists it; paths are rejected and never printed. The document gains a `project` block:
+
+- `attribution_sessions`: sessions by `explicit` (state.db recorded a git repository root), `inferred` (only the working directory's base name) or `unavailable`;
+- `unallocated`: calls whose project is unknown (Claude Code and SDK sources have no state.db session, sessions missing from state.db, the home folder). They are counted and shown, never assigned to the requested project or any other;
+- `status`: `ok`, `not_found` (exit 2 in text mode), or `attribution_unavailable` (no session of the window could be attributed; no rule runs).
+
+Each project finding carries `scope.project` and `scope.project_attribution`; its id differs from the same rule over all work. R14 abstains below 80% attributed calls and without comparable projects.
 
 
 ### R03: model-aware context
@@ -186,7 +231,8 @@ Each finding carries a `verification` block. For actionable findings this is a s
 
 Schema: [`schemas/recommendations.json`](../schemas/recommendations.json) (`tokenscope.recommendations.v1`, JSON Schema 2020-12).
 
-- Top level: `schema`, `label`, `generated_at`, `window_days`, `source`, `profiles`, `observed`, `coverage`, `capabilities`, `findings`, `conclusion`, `rule_errors`, `notes`. Additive in v1: `groups[]` (see above; `findings[]` is unchanged and complete).
+- Top level: `schema`, `label`, `generated_at`, `window_days`, `source`, `profiles`, `observed`, `coverage`, `capabilities`, `findings`, `conclusion`, `rule_errors`, `notes`. Additive in v1: `groups[]` (see above; `findings[]` is unchanged and complete); with `--project` also `project`.
+- New optional `capabilities.<source>` strings: `request_timing`, `pre_generation_delay`, `decode_throughput`, `total_duration`, `tool_time`. New categories: `latency`, `project`, `tool_candidates`.
 - `conclusion`: one of `recommendations`, `observations_only`, `no_supported_recommendation` or `no_data`.
 - Each finding: `id` (`R03-bfbbcd`; stable for the same rule and subject), `rule`, `priority`, `category`, `title`, `status`, `evidence_level`, `scope`, `observation`, `impact`, `recommendation`, `verification`, `limitations`, `inspect`, `overlaps_with`. Additive: `kind`, `possible_cause`, `alternative_explanations`, `intervention_risk`, `group`, `group_relation`.
 - `impact` holds `{metric, value, qualifier, basis, additive:false}`.

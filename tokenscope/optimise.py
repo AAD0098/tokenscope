@@ -9,6 +9,8 @@ share sessions are cross-referenced in `overlaps_with`, and estimates (chars/4, 
 A model change is never recommended from usage share alone; without verified outcomes the rule asks for evidence.
 """
 
+import bisect
+import copy
 import hashlib
 import json
 import math
@@ -19,7 +21,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import anomalies, attrib, breakdown, modelcaps, outcomes, profile, sources, summary
+from . import anomalies, attrib, breakdown, latency, modelcaps, outcomes, profile, sources, summary
 from .diagnose import DEFAULT_WEIGHTS, LABEL, usage_known
 
 SCHEMA = 'tokenscope.recommendations.v1'
@@ -53,6 +55,24 @@ MIN_TASKS = 30            # outcomes' min_reliable_n: below it quality-adjusted 
 R10_MIN_GROUP = 10
 MAX_EXPERIMENTS = 5       # compression experiments read per run (bounded)
 DEFAULT_TOP = 5
+# R02/R15: tools whose results can change a file or run arbitrary commands (a re-read after one is a legitimate re-read).
+# Edit targets are not recorded in tool results, so any such call between two reads counts, whichever file it touched.
+WRITE_TOOLS = frozenset({'write_file', 'patch', 'edit_file', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch'})
+READONLY_FAMILIES = frozenset({'cat', 'ls', 'dir', 'type', 'head', 'tail', 'wc', 'rg', 'grep', 'find', 'pwd', 'which', 'where',
+                               'get-content', 'get-childitem', 'select-string', 'cce', 'diff', 'echo'})
+DISCOVERY_TOOLS = frozenset({'search_files', 'Grep', 'Glob', 'grep', 'glob'})
+DISCOVERY_MIN_TOKENS = 1_000  # a 'broad' discovery result: >= 1K est. tokens
+WEB_TOOLS = frozenset({'web_extract', 'web_search', 'WebFetch', 'WebSearch'})
+R15_MIN = 3               # candidate needs >= 3 occurrences (web: 5)
+R15_WEB_MIN, R15_WEB_BIG = 5, 8_000
+LAT_MIN_N = 30            # R13: calls per comparable group (source, model, prompt size, cache state)
+LAT_PRE_SHARE = 0.5       # R13: p50 time to first chunk / p50 total duration at or above this = the call mostly waits
+R14_MIN_CALLS = 30        # R14: calls per project (target and each comparable)
+R14_MIN_ATTRIBUTED = 0.8  # R14: share of the window's calls whose project is explicit or inferred
+R14_MIN_COMPARABLE = 2
+R14_RATIO = 2.0
+R14_MIN_WRITE_RATE, R14_MIN_WRITE_TOKENS = 0.05, 50_000
+R14_MIN_RESULTS, R14_MIN_MEAN_TOKENS = 10, 1_000
 _CTRL = re.compile(r'[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]')
 
 
@@ -113,7 +133,8 @@ class Snapshot:
         if source in ('claude-code', 'all') and (not self.only or profile.CLAUDE_AGENT in self.only):
             from . import claudecode
             self.results += claudecode.load_tool_results(claudecode.default_dir(claude_dir), self.since)
-        self.failed = [r for r in sources.load_latency_rows(self.home, self.only, self.since) if r['outcome'] != 'success']
+        self.latency_rows = sources.load_latency_rows(self.home, self.only, self.since)  # one read: failed calls and R13 timing
+        self.failed = [r for r in self.latency_rows if r['outcome'] != 'success']
         self.start = sources.ledger_start(self.home, self.only)
         self.limits = summary.limits(self.home)
         self.caps = modelcaps.load(self.home)
@@ -129,7 +150,7 @@ class Snapshot:
 
     @classmethod
     def of(cls, *, rows=(), meta=None, results=(), failed=(), tasks=(), experiments=(), days=7, now=None, start=None,
-           source='hermes', mult=None, route_limits=None, limits=None, base_rows=(), caps=None):
+           source='hermes', mult=None, route_limits=None, limits=None, base_rows=(), caps=None, latency_rows=None):
         """A snapshot from in-memory data (tests, future adapters): same derived fields as a ledger read."""
         s = cls.__new__(cls)
         s.home, s.days, s.source, s.only = Path('.'), _bound_days(days), source, None
@@ -139,6 +160,7 @@ class Snapshot:
         s.rows = [r for r in rows if r['started_at'] >= s.since]
         s.all_rows = list(base_rows) + list(rows)
         s.meta, s.results, s.failed = meta or {}, list(results), list(failed)
+        s.latency_rows = list(latency_rows) if latency_rows is not None else [r for r in s.rows if r['kind'] == 'main'] + s.failed
         s.hermes_results = len(s.results)
         s.start = start if start is not None else min((r['started_at'] for r in s.all_rows), default=None)
         s.limits = limits or dict(cap=summary.CAP, soon=summary.SOON, now=summary.NOW)
@@ -158,6 +180,50 @@ class Snapshot:
         for r in self.rows:
             if r['session_id']:
                 self.by_session[r['session_id']].append(r)
+        # tool results the rules can trust: a malformed row is counted, never guessed at
+        self.rs = [r for r in self.results if _valid_result(r)]
+        self.bad_results = len(self.results) - len(self.rs)
+        self._calls_ix = None
+        self._proj = {}
+
+    def calls_index(self):
+        """{session: ([started_at], [main call])}: built once, shared by every rule that joins results to calls."""
+        if self._calls_ix is None:
+            self._calls_ix = {}
+            for sid, rs in self.by_session.items():
+                calls = _main_calls(rs)
+                self._calls_ix[sid] = ([r['started_at'] for r in calls], calls)
+        return self._calls_ix
+
+    def project_of(self, sid):
+        """(label, attribution) of a session. explicit: state.db recorded a git repo root; inferred: only a working
+        directory (its base name); unavailable: no state.db session, or the home folder. Labels are base names, never paths."""
+        if sid not in self._proj:
+            m = self.meta.get(sid) if sid else None
+            key = attrib.project_key(m, Path.home())
+            self._proj[sid] = (key, 'unavailable' if m is None or key == attrib.NO_PROJECT else 'explicit' if m['root'] else 'inferred')
+        return self._proj[sid]
+
+    def for_project(self, name):
+        """A view holding only the sessions attributed (explicit or inferred) to project `name`: no reload."""
+        want = name.lower()
+
+        def mine(sid):
+            label, attr = self.project_of(sid)
+            return attr != 'unavailable' and label.lower() == want
+        v = copy.copy(self)
+        v.rows = [r for r in self.rows if mine(r['session_id'])]
+        v.all_rows = [r for r in self.all_rows if mine(r['session_id'])]
+        v.results = [r for r in self.results if mine(r.get('session'))]
+        v.failed = [r for r in self.failed if mine(r.get('session_id'))]
+        v.latency_rows = [r for r in self.latency_rows if mine(r.get('session_id'))]
+        v._derive()
+        return v
+
+
+def _valid_result(r):
+    return (isinstance(r, dict) and isinstance(r.get('tool'), str) and type(r.get('chars')) is int and r['chars'] >= 0
+            and type(r.get('later_calls')) is int and r['later_calls'] >= 0 and isinstance(r.get('session'), str))
 
 
 def _experiments(home):
@@ -198,13 +264,15 @@ def coverage(s):
         outcomes=dict(tasks=len(s.tasks), joined=len(s.joined), note=s.outcome_note),
         compression_experiments=len(s.experiments),
         not_assessed=['semantic cache (R11): run `tokenscope cache-sim`; offline simulation, kept out of the fast report',
-                      'request latency: run `tokenscope latency`; not used for recommendations yet'])
+                      'tool time: no source records when a tool started or finished',
+                      'latency beyond R13 (per-model percentiles): run `tokenscope latency`'])
 
 
 def capabilities(s):
     """Per source present in the window: what this run could actually read. Data-driven: 'unavailable' means none
     was found here, not that the source can never provide it."""
     out = {}
+    lat = latency_availability(s)
     for kind in sorted({_source_of(r['profile']) for r in s.rows}):
         rs = [r for r in s.rows if _source_of(r['profile']) == kind]
         known = [r for r in rs if usage_known(r)]
@@ -223,7 +291,9 @@ def capabilities(s):
                          tool_attribution=tools, delegation=deleg,
                          failed_calls=(('available' if s.failed else 'none recorded (observer hook)') if kind == 'hermes' else 'unavailable'),
                          verified_outcomes='available' if s.tasks else 'not recorded',
-                         provider_billing='not established')
+                         provider_billing='not established',
+                         **lat.get(kind, dict(request_timing='unavailable', pre_generation_delay='unavailable',
+                                              decode_throughput='unavailable', total_duration='unavailable', tool_time='unavailable')))
     return out
 
 
@@ -305,13 +375,43 @@ def experiment(method, baseline, treatment, metric='weighted_units_per_verified_
 
 # ---- rules ---------------------------------------------------------------------------------------------------------
 
+def exposure_split(s, rs):
+    """Apportion chars/4 x later_calls exposure of results `rs` over the cache state of the ledger calls that followed
+    each result: cache-read, cache-write (written to the cache on that call) and uncached (fresh) tokens. The result is
+    assumed spread evenly through each later prompt (an apportionment, not a measurement). Exposure that cannot be joined
+    to recorded per-call cache fields (no ledger session such as a Claude Code subagent, fewer ledger calls than
+    transcript turns, cache fields not reported) is `unattributed`, never guessed."""
+    ix = s.calls_index()
+    read = write = fresh = unatt = 0.0
+    for r in rs:
+        n, later = r['chars'] // 4, r['later_calls']
+        if not later or not n:
+            continue
+        starts, calls = ix.get(r['session'], ([], []))
+        ts = r.get('ts')
+        taken = [] if not isinstance(ts, (int, float)) else calls[bisect.bisect_right(starts, ts):][:later]
+        unatt += n * (later - len(taken))
+        for c in taken:
+            inp, cr, cw = c['input_tokens'], c['cached_input_tokens'], c['cache_write_tokens']
+            if not inp or cr is None or cw is None:
+                unatt += n
+                continue
+            fr = min(cr, inp) / inp
+            fw = min(cw, inp - min(cr, inp)) / inp
+            read, write, fresh = read + n * fr, write + n * fw, fresh + n * (1 - fr - fw)
+    return dict(cache_read_tokens=round(read), cache_write_tokens=round(write), uncached_tokens=round(fresh),
+                unattributed_tokens=round(unatt),
+                basis='each later call\'s recorded cache read / write / uncached shares of its prompt, applied to the result\'s '
+                      'chars/4; assumes the result is spread evenly through the prompt')
+
+
 def r01_tool_output(s):
-    if not s.results:
+    if not s.rs:
         return []
     by = defaultdict(list)
-    for r in s.results:
+    for r in s.rs:
         by[attrib.tool_group(r['tool'])].append(r)
-    all_reread = sum(r['chars'] // 4 * r['later_calls'] for r in s.results)
+    all_reread = sum(r['chars'] // 4 * r['later_calls'] for r in s.rs)
     reread_of = {t: sum(r['chars'] // 4 * r['later_calls'] for r in rs) for t, rs in by.items()}
     volume = [t for t, rs in by.items() if len(rs) >= R01_VOLUME_MIN_N and s.input_total and reread_of[t] >= R01_INPUT_SHARE * s.input_total
               and sum(r['chars'] // 4 for r in rs) / len(rs) >= R01_MEAN_MIN]
@@ -339,11 +439,20 @@ def r01_tool_output(s):
                              mean_result_est_tokens=round(sum(r['chars'] // 4 for r in rs) / len(rs)),
                              estimated_reread_tokens=exposure, reread_is_upper_bound=upper,
                              share_of_all_reread=_share(reread, all_reread),
-                             unreferenced_large_results_heuristic=len(unref), window_days=s.days),
+                             unreferenced_large_results_heuristic=len(unref), window_days=s.days,
+                             exposure_split=exposure_split(s, focus),
+                             compaction=dict(results_followed_by_boundary=sum(bool(r['bounded']) for r in focus),
+                                             results_without_boundary=sum(not r['bounded'] for r in focus),
+                                             note='exposure stops at the first compaction boundary after a result; where none was '
+                                                  'seen the exposure runs to the end of the session and is an upper bound'),
+                             attribution_impossible=['which later calls actually used the result (not recorded)',
+                                                     'whether a later call re-fetched the same information instead',
+                                                     'exact result tokens (chars/4 estimate)'],
+                             malformed_results_skipped=s.bad_results),
             impact=dict(metric='estimated_context_exposure_tokens', value=exposure,
                         qualifier='upper_bound' if upper else 'estimate', share_of_window_input=share,
-                        basis='result chars/4 x later assistant turns; not provider token accounting; '
-                              'cache reads of this context are already discounted in weighted units'),
+                        basis='upper-bound context exposure: result chars/4 x later assistant turns, not provider token '
+                              'accounting and not savings; most of it is cache reads, which weighted units already discount'),
             action='Narrow or paginate this tool\'s output (offsets, filters, result limits, targeted queries) before it enters context.',
             reason='Large results stay in context and are re-sent on later calls'
                    + ('; some were never referenced again (heuristic)' if unref else ''),
@@ -359,45 +468,112 @@ def r01_tool_output(s):
     return out
 
 
+def _modifiers(results):
+    """{session: (sorted write-tool ts, sorted command-running ts)} for R02/R15: what could change a file between two results."""
+    out = defaultdict(lambda: ([], []))
+    for r in results:
+        ts = r.get('ts')
+        if not isinstance(ts, (int, float)):
+            continue
+        if r['tool'] in WRITE_TOOLS:
+            out[r['session']][0].append(ts)
+        elif r['tool'] in attrib.SHELL_TOOLS and r.get('family') not in READONLY_FAMILIES:
+            out[r['session']][1].append(ts)
+    for w, c in out.values():
+        w.sort()
+        c.sort()
+    return out
+
+
+def _between(mods, sid, t0, t1):
+    """(write/edit tool ran, command ran) strictly after t0 and up to t1 in session sid."""
+    if sid not in mods:
+        return False, False
+    return tuple(bisect.bisect_right(ts, t1) > bisect.bisect_right(ts, t0) for ts in mods[sid])
+
+
+def _is_discovery(r):
+    return r['tool'] in DISCOVERY_TOOLS or (r['tool'] in attrib.SHELL_TOOLS and r.get('family') in ('rg', 'grep', 'find'))
+
+
+def _discovery_repeats(s, mods):
+    """Consecutive broad discovery results (search/glob/rg/find) of one tool in one session with identical size, no
+    compaction boundary and no write/edit tool between. Search arguments are not recorded: 'same size' never proves 'same query'."""
+    groups = defaultdict(list)
+    for r in s.rs:
+        if _is_discovery(r) and r['chars'] // 4 >= DISCOVERY_MIN_TOKENS and isinstance(r.get('ts'), (int, float)):
+            groups[(r['session'], r['tool'])].append(r)
+    reps, sess = [], set()
+    for (sid, _), rs in groups.items():
+        rs.sort(key=lambda r: r['ts'])
+        for a, b in zip(rs, rs[1:]):
+            if not a['bounded'] and a['chars'] == b['chars'] and not _between(mods, sid, a['ts'], b['ts'])[0]:
+                reps.append(b)
+                sess.add(sid)
+    return dict(repeats=len(reps), results=reps, sessions=sess)
+
+
 def r02_repeated_reads(s):
     groups = defaultdict(list)
-    for r in s.results:
+    for r in s.rs:
         if r['tool'] in attrib.READ_TOOLS and r['path']:
             groups[(r['session'], r['path'])].append(r)
-    same, diff, across, files, sess = [], 0, 0, set(), set()
+    mods = _modifiers(s.rs)
+    same, clean_same, shell_same, diff, across, after_write, unordered = [], [], [], 0, 0, 0, 0
+    files, sess = set(), set()
     for (sid, path), rs in groups.items():
-        rs.sort(key=lambda r: r['ts'] or 0)
+        rs.sort(key=lambda r: r['ts'] if isinstance(r.get('ts'), (int, float)) else 0)
         for a, b in zip(rs, rs[1:]):
+            if not all(isinstance(x.get('ts'), (int, float)) for x in (a, b)):
+                unordered += 1  # order between the reads is unknown: nothing can be said about what happened between
+                continue
+            w, sh = _between(mods, sid, a['ts'], b['ts'])
             if a['bounded']:  # a compaction boundary follows the earlier read, maybe before this one: a legitimate re-read
                 across += 1
-            elif a['chars'] != b['chars']:  # a different slice, or the file changed
+            elif w:  # a write/edit tool ran in this session between the reads (target not recorded): a legitimate re-read
+                after_write += 1
+            elif a['chars'] != b['chars']:  # a different slice, or the file changed: indistinguishable here
                 diff += 1
             else:
                 same.append(b)
+                (shell_same if sh else clean_same).append(b)
                 files.add((sid, path))
                 sess.add(sid)
+    disc = _discovery_repeats(s, mods)
     if len(same) < R02_MIN_REPEATS:
         return []
     extra = sum(r['chars'] // 4 for r in same)
     exposure = sum(r['chars'] // 4 * r['later_calls'] for r in same)
     share = _share(exposure, s.input_total)
     worst = max(sorted(files), key=lambda k: len(groups[k]))  # sorted first: ties resolve the same way every run
+    # Exact verification is never possible (content is not stored). The strongest case: enough identical-size repeats with
+    # no command-running tool between them. If most could follow a shell command that may have changed the file, the
+    # evidence is downgraded to 'insufficient_evidence' and the finding is only an observation.
+    firm = len(clean_same) >= R02_MIN_REPEATS
     return [finding(
         'R02', 'reads', category='repeated_reads', title='The same file is read again with identical size in one session',
-        status=_tier_by_share(share), level='inferred', scope=dict(source=s.source, tool='read_file'),
-        observation=dict(identical_size_repeats=len(same), files=len(files), sessions=len(sess),
+        status=_tier_by_share(share) if firm else 'observation', level='inferred' if firm else 'insufficient_evidence',
+        scope=dict(source=s.source, tool='read_file'),
+        observation=dict(identical_size_repeats=len(same), identical_size_no_command_between=len(clean_same),
+                         identical_size_after_shell_command=len(shell_same), files=len(files), sessions=len(sess),
                          different_size_repeats_excluded=diff, possibly_across_compaction_excluded=across,
+                         after_write_or_edit_tool_excluded=after_write, order_unknown_excluded=unordered,
+                         repeated_discovery_same_size=disc['repeats'],
                          extra_read_est_tokens=extra, estimated_reread_tokens=exposure,
                          worst_file=clean(re.split(r'[\\/]', worst[1] or '')[-1]),  # base name only, / or \ paths
-                         worst_reads=len(groups[worst]), window_days=s.days),
+                         worst_reads=len(groups[worst]), window_days=s.days, malformed_results_skipped=s.bad_results),
         impact=dict(metric='estimated_context_exposure_tokens', value=exposure, qualifier='upper_bound',
-                    share_of_window_input=share, basis='repeat chars/4 x later turns; identical size is not proof the content was unchanged'),
+                    share_of_window_input=share, basis='upper-bound context exposure: repeat chars/4 x later turns; identical size is not proof the content was unchanged'),
         action='Re-use the earlier read, or read only the needed lines (offsets, grep, code search) when revisiting a file.',
-        reason='Identical-size reads of one file in one session, with no compaction boundary between, often repeat context already present',
+        reason='Identical-size reads of one file in one session, with no compaction boundary or write/edit tool between, may repeat context already present',
         tradeoffs=['A re-read after an edit or for verification is legitimate; identical size cannot rule that out'],
         verification=experiment('before_after_with_outcomes', 'current read pattern', 'targeted reads / code search',
                                 commands=['tokenscope profile', 'tokenscope outcome run --help']),
-        limitations=['Potential inefficiency, not confirmed waste', 'Read offsets/limits are not recorded; different slices of equal size look identical',
+        limitations=['Potential inefficiency, not confirmed waste', 'A repeated path alone is never counted as waste',
+                     'Read offsets/limits are not recorded; different slices of equal size look identical, and a changed file '
+                     'of a different size looks like a different slice',
+                     'Write/edit tools between two reads are detected by tool name only (their target file is not recorded); '
+                     'edits made by a shell command are invisible and are only flagged when a command-running tool ran between the reads',
                      'Token sizes estimated from characters (chars/4)'],
         inspect=['tokenscope profile', 'tokenscope waste'], sessions=sess)]
 
@@ -801,8 +977,276 @@ def r12_compression(s):
     return out
 
 
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _timed_calls(s):
+    """One dict per successful main call with usable start time: source, model, prompt bucket, latency.classify status and
+    the intervals. A malformed row (no numeric started_at) is skipped and counted, never fabricated."""
+    failed_ids = {(r.get('session_id'), r['request_id']) for r in s.latency_rows
+                  if isinstance(r, dict) and r.get('outcome') == 'failed' and r.get('request_id') is not None}
+    out, bad = [], 0
+    for r in s.latency_rows:
+        if not isinstance(r, dict) or r.get('outcome') != 'success' or r.get('kind', 'main') != 'main':
+            continue
+        if not _num(r.get('started_at')):
+            bad += 1
+            continue
+        st, ttfc, gen = latency.classify(r, r.get('request_id') is not None and (r.get('session_id'), r['request_id']) in failed_ids)
+        end = r.get('ended_at')
+        total = end - r['started_at'] if _num(end) and end >= r['started_at'] and st != 'retried' else None
+        out.append(dict(source=_source_of(str(r.get('profile') or '')), model=breakdown._model(r, s.meta), bucket=latency._bucket(r),
+                        status=st, ttfc=ttfc, gen=gen, total=total, out=r.get('output_tokens') if _num(r.get('output_tokens')) else None))
+    return out, bad
+
+
+def latency_availability(s, calls=None):
+    """Per source, what timing data exists in this window: 'available' (every call), 'partial', 'unavailable' (none).
+    Tool time is not recorded by any source. Nothing here is estimated: a level is a count of calls that have the data."""
+    calls = calls if calls is not None else _timed_calls(s)[0]
+    level = lambda n, d: 'unavailable' if not n else 'available' if n == d else 'partial'  # noqa: E731
+    out = {}
+    for src in sorted({c['source'] for c in calls}):
+        cs = [c for c in calls if c['source'] == src]
+        out[src] = dict(
+            request_timing=level(sum(c['status'] in ('ok', 'retried') for c in cs), len(cs)),
+            pre_generation_delay=level(sum(c['ttfc'] is not None for c in cs), len(cs)),
+            decode_throughput=level(sum(c['status'] == 'ok' and c['gen'] is not None and c['gen'] >= latency.MIN_GEN_S and bool(c['out'])
+                                        for c in cs), len(cs)),
+            total_duration=level(sum(c['total'] is not None for c in cs), len(cs)),
+            tool_time='unavailable')  # no source records when a tool started or finished
+    return out
+
+
+def r13_latency(s):
+    """Where the time of comparable calls goes. Comparable = same source, model, prompt-size bucket and cache state; a
+    group needs LAT_MIN_N calls with timing. It states what was measured; it never says another model or provider would be
+    faster, and it abstains when timing is missing (e.g. Claude Code transcripts, which record no request start/end)."""
+    calls, bad = _timed_calls(s)
+    groups = defaultdict(list)
+    for c in calls:
+        if c['status'] == 'ok':
+            groups[(c['source'], c['model'], *c['bucket'])].append(c)
+    hits = []
+    for key, cs in sorted(groups.items()):
+        pre = sorted(c['ttfc'] for c in cs)
+        tot = sorted(c['total'] for c in cs if c['total'] is not None)
+        if len(pre) < LAT_MIN_N or len(tot) < LAT_MIN_N:
+            continue
+        p_pre, p_tot = latency._pct(pre, 0.5), latency._pct(tot, 0.5)
+        if not p_tot or p_pre / p_tot < LAT_PRE_SHARE:
+            continue
+        dec = sorted(c['out'] / c['gen'] for c in cs if c['gen'] is not None and c['gen'] >= latency.MIN_GEN_S and c['out'])
+        prox = sorted(c['out'] / c['total'] for c in cs if c['total'] and c['out'])
+        decode = len(dec) >= LAT_MIN_N
+        rate = dec if decode else prox
+        hits.append(dict(source=key[0], model=clean(key[1]), prompt_size=key[2], cache=key[3], calls=len(cs),
+                         pre_generation_delay_p50_s=p_pre, pre_generation_delay_p95_s=latency._pct(pre, 0.95),
+                         total_duration_p50_s=p_tot, pre_generation_share_of_total=round(p_pre / p_tot, 3),
+                         output_tokens_per_s=dict(
+                             basis='decode_interval' if decode else 'broader_total_duration_proxy', p50=latency._pct(rate, 0.5),
+                             n=len(rate), note=None if decode else 'output tokens / total call duration: includes the wait before '
+                                                                   'the first chunk, so it understates the decode rate'),
+                         tool_time_s=None))
+    if not hits:
+        return []
+    hits.sort(key=lambda h: (-h['calls'], h['source'], h['model'], h['prompt_size'], h['cache']))
+    top = hits[0]
+    return [finding(
+        'R13', 'latency', category='latency', title='Calls in comparable groups spend most of their time before the first chunk',
+        status='observation', level='observed', scope=dict(source=s.source, models=sorted({h['model'] for h in hits})[:5]),
+        observation=dict(groups=hits[:5], groups_total=len(hits), min_calls_per_group=LAT_MIN_N, pre_generation_share_threshold=LAT_PRE_SHARE,
+                         availability=latency_availability(s, calls), tool_time='unavailable: no source records tool start/end',
+                         malformed_rows_skipped=bad, window_days=s.days),
+        impact=dict(metric='pre_generation_delay_p50_s', value=top['pre_generation_delay_p50_s'], qualifier='observed',
+                    share_of_window_input=None, basis='median client-side time to first chunk of the largest comparable group; '
+                                                      'network + provider queueing + prefill, not separable here'),
+        action='Compare the same prompts at a smaller size or with a warm cache before drawing any conclusion about the model or route.',
+        reason='In these groups the median call waited for the first chunk for at least half of its total duration',
+        tradeoffs=['Smaller prompts can drop context the task needed'],
+        verification=experiment('before_after_with_outcomes', 'current prompt size / cache state', 'smaller prompt or warmer cache',
+                                metric='time to first chunk on the same prompts', commands=['tokenscope latency'],
+                                confounders=['provider load varies with time of day', 'network path', 'prompt contents']),
+        limitations=['Time to first chunk is network + provider queueing + prefill, measured on the client; the parts are not separable',
+                     'No claim is made about any other model or provider: only this model\'s own calls are compared, by prompt size and cache state',
+                     'Tool time is not recorded by any source; total duration is the model call only',
+                     'Claude Code transcripts have no request start/end timing and are never included'],
+        inspect=['tokenscope latency'])]
+
+
+def r15_tool_candidates(s):
+    """Candidate tool/MCP findings, each only from what is recorded: repeated broad search results of identical size,
+    an expensive result followed by a compaction boundary, oversized web retrieval. All are associations (level
+    'inferred'), never 'investigate': search arguments, result use and the cause of compaction are not recorded."""
+    out = []
+    mods = _modifiers(s.rs)
+    d = _discovery_repeats(s, mods)
+    if d['repeats'] >= R02_MIN_REPEATS:
+        rs = d['results']
+        exposure = sum(r['chars'] // 4 * r['later_calls'] for r in rs)
+        out.append(_candidate(
+            s, 'discovery', 'Candidate: broad search results repeat with identical size', rs, exposure,
+            dict(identical_size_repeats=d['repeats'], sessions=len(d['sessions']), extra_result_est_tokens=sum(r['chars'] // 4 for r in rs)),
+            'Check whether these searches repeat the same query; if so, reuse the earlier result or narrow the pattern.',
+            ['Identical size does not prove an identical query (arguments are not recorded) or an unchanged repository',
+             'Only unmodified spans (no write/edit tool between) are counted']))
+    by = defaultdict(list)
+    for r in s.rs:
+        if r['bounded'] and r['chars'] // 4 >= BIG_RESULT:
+            by[attrib.tool_group(r['tool'])].append(r)
+    for tool, rs in sorted(by.items()):
+        if len(rs) >= R15_MIN:
+            out.append(_candidate(
+                s, ('compaction', tool), f'Candidate: large {clean(tool)} results were followed by a compaction boundary', rs,
+                sum(r['chars'] // 4 * r['later_calls'] for r in rs),
+                dict(tool=clean(tool), results=len(rs), largest_result_est_tokens=max(r['chars'] // 4 for r in rs)),
+                'Look at whether narrower results from this tool would delay compaction; compare on the same tasks.',
+                ['A compaction boundary after a result is an association: the cause of compaction is not recorded',
+                 'Exposure here stops at the boundary, so it is an estimate, not an upper bound']))
+    web = defaultdict(list)
+    for r in s.rs:
+        g = attrib.tool_group(r['tool'])
+        if (r['tool'] in WEB_TOOLS or (g.startswith('mcp:') and re.search(r'fetch|web|browser|search', g))) and r['chars'] // 4 >= R15_WEB_BIG:
+            web[g].append(r)
+    for tool, rs in sorted(web.items()):
+        if len(rs) >= R15_WEB_MIN:
+            out.append(_candidate(
+                s, ('web', tool), f'Candidate: oversized retrieval results from {clean(tool)}', rs,
+                sum(r['chars'] // 4 * r['later_calls'] for r in rs),
+                dict(tool=clean(tool), results_over_threshold=len(rs), threshold_est_tokens=R15_WEB_BIG,
+                     mean_result_est_tokens=round(sum(r['chars'] // 4 for r in rs) / len(rs))),
+                'Prefer extraction limits or targeted queries for this retrieval tool where its settings allow.',
+                ['A large page can be what the task needed; size alone does not show waste']))
+    return out
+
+
+def _candidate(s, key, title, rs, exposure, obs, action, lims):
+    share = _share(exposure, s.input_total)
+    bounded_all = all(r['bounded'] for r in rs)
+    return finding(
+        'R15', key, category='tool_candidates', title=title, status='observation', level='inferred',
+        scope=dict(source=s.source, candidate=True), observation=dict(obs, window_days=s.days, estimated_reread_tokens=exposure,
+                                                                     exposure_split=exposure_split(s, rs)),
+        impact=dict(metric='estimated_context_exposure_tokens', value=exposure, qualifier='estimate' if bounded_all else 'upper_bound',
+                    share_of_window_input=share, basis='candidate; result chars/4 x later assistant turns, not savings'),
+        action=action, reason='Observable pattern in recorded tool results; it is a candidate, not a confirmed inefficiency',
+        tradeoffs=['A narrower or reused result can omit information the task needed'],
+        verification=experiment('paired_configuration_comparison', 'current tool use', 'narrowed or reused results',
+                                commands=['tokenscope tools']),
+        limitations=lims + ['Token footprint estimated from characters (chars/4)'], inspect=['tokenscope tools'],
+        sessions=[r['session'] for r in rs])
+
+
+# ---- project scope (tokenscope optimise --project) -------------------------------------------------------------------
+
+def project_table(s):
+    """{label: dict(attribution, sessions, calls, input, cache_write, results, result_tokens)} over the snapshot's rows;
+    sessions that cannot be attributed (not in state.db, home folder, no session id) are reported under `unallocated`."""
+    tab, un = {}, dict(calls=0, sessions=set())
+    for r in s.rows:
+        label, attr = s.project_of(r['session_id'])
+        if attr == 'unavailable':
+            un['calls'] += 1
+            un['sessions'].add(r['session_id'])
+            continue
+        t = tab.setdefault(label, dict(attribution=attr, sessions=set(), calls=0, input=0, cache_write=0, results=0, result_tokens=0))
+        t['sessions'].add(r['session_id'])
+        t['calls'] += 1
+        if usage_known(r):
+            t['input'] += r['input_tokens']
+            t['cache_write'] += r['cache_write_tokens'] or 0
+        if attr == 'inferred':
+            t['attribution'] = 'inferred'  # a project is only as well attributed as its weakest session
+    for r in s.rs:
+        label, attr = s.project_of(r['session'])
+        if label in tab and attr != 'unavailable':
+            tab[label]['results'] += 1
+            tab[label]['result_tokens'] += r['chars'] // 4
+    return tab, un
+
+
+def r14_project(s, name):
+    """Findings for project `name` against comparable projects of the same window. Only with reliable attribution: >= 80% of
+    calls attributed (explicit or inferred), >= 2 comparable projects with enough calls. Unallocated calls are never
+    assigned to any project."""
+    tab, un = project_table(s)
+    label = next((k for k in tab if k.lower() == name.lower()), None)
+    attributed = sum(t['calls'] for t in tab.values())
+    total = attributed + un['calls']
+    if label is None or not total or attributed / total < R14_MIN_ATTRIBUTED or tab[label]['calls'] < R14_MIN_CALLS:
+        return []
+    me = tab[label]
+    comps = {k: t for k, t in tab.items() if k != label and t['calls'] >= R14_MIN_CALLS}
+    level = 'observed' if me['attribution'] == 'explicit' else 'inferred'
+    base = dict(project=clean(label), project_attribution=me['attribution'], comparable_projects=len(comps),
+                attributed_share_of_calls=_share(attributed, total), unallocated_calls=un['calls'], window_days=s.days)
+    out, sess = [], list(me['sessions'])
+    med = lambda xs: sorted(xs)[len(xs) // 2] if len(xs) % 2 else sum(sorted(xs)[len(xs) // 2 - 1:len(xs) // 2 + 1]) / 2  # noqa: E731
+    if len(comps) >= R14_MIN_COMPARABLE and me['input']:
+        rate = me['cache_write'] / me['input']
+        crates = [t['cache_write'] / t['input'] for t in comps.values() if t['input']]
+        if len(crates) >= R14_MIN_COMPARABLE and rate >= R14_MIN_WRITE_RATE and me['cache_write'] >= R14_MIN_WRITE_TOKENS \
+                and rate >= R14_RATIO * max(med(crates), 1e-9):
+            share = _share(me['cache_write'], s.input_total)
+            out.append(finding(
+                'R14', ('cache_writes', label), category='project', title=f'Project {clean(label)} writes the cache disproportionately often',
+                status=_tier_by_share(share), level=level, scope=dict(source=s.source, project=clean(label), project_attribution=me['attribution']),
+                observation=dict(base, cache_write_rate=round(rate, 4), comparable_median_cache_write_rate=round(med(crates), 4),
+                                 cache_write_tokens=me['cache_write'], calls=me['calls']),
+                impact=dict(metric='cache_write_tokens', value=me['cache_write'], qualifier='observed', share_of_window_input=share,
+                            basis='ledger cache-write tokens of this project\'s calls; the rate is compared with other projects of the same window'),
+                action='Look at what rewrites this project\'s prompt prefix (injected context, pruning, tool or system changes); R04 in project scope names the pattern.',
+                reason=f'Its cache-write share of input is at least {R14_RATIO:g}x the median of comparable projects',
+                tradeoffs=['Projects differ in work type; a higher rewrite rate can be intended (new files, frequent context changes)'],
+                verification=experiment('before_after_with_outcomes', 'current working pattern', 'steadier prefix for this project',
+                                        metric='cache_write_tokens per verified success', commands=['tokenscope waste']),
+                limitations=['Association with the project, not a cause', 'Routes that do not report cache writes are not counted',
+                             'Project comes from state.db session metadata; unallocated work is excluded from every project'],
+                inspect=['tokenscope projects', 'tokenscope waste'], sessions=sess))
+    rm = [t['result_tokens'] / t['results'] for t in comps.values() if t['results'] >= R14_MIN_RESULTS]
+    if me['results'] >= R14_MIN_RESULTS and len(rm) >= R14_MIN_COMPARABLE:
+        mean = me['result_tokens'] / me['results']
+        if mean >= R14_MIN_MEAN_TOKENS and mean >= R14_RATIO * max(med(rm), 1e-9):
+            out.append(finding(
+                'R14', ('tool_output', label), category='project', title=f'Project {clean(label)} tool outputs are larger than in comparable projects',
+                status='observation', level=level, scope=dict(source=s.source, project=clean(label), project_attribution=me['attribution']),
+                observation=dict(base, mean_result_est_tokens=round(mean), comparable_median_mean_result_est_tokens=round(med(rm)),
+                                 results=me['results']),
+                impact=dict(metric='mean_result_est_tokens', value=round(mean), qualifier='estimate', share_of_window_input=None,
+                            basis='mean tool result chars/4 per result; compared with other projects\' means'),
+                action='Check which tools return the large results in this project (tokenscope tools in project scope) and narrow them.',
+                reason=f'Its mean tool result is at least {R14_RATIO:g}x the median of comparable projects',
+                tradeoffs=['Projects differ in tooling and task type; large outputs can be necessary'],
+                verification=experiment('paired_configuration_comparison', 'current tool settings', 'result limits for this project',
+                                        commands=['tokenscope tools --json']),
+                limitations=['Token footprint estimated from characters (chars/4)', 'Association with the project, not a cause',
+                             'Only tool results with a known session are attributed'],
+                inspect=['tokenscope tools'], sessions=sess))
+    return out
+
+
+def project_block(s, name):
+    """The `project` section of the document: how the window's calls were attributed and what was left unallocated."""
+    tab, un = project_table(s)
+    attributed = sum(t['calls'] for t in tab.values())
+    total = attributed + un['calls']
+    attr_sessions = dict(explicit=0, inferred=0, unavailable=len(un['sessions']))
+    for t in tab.values():
+        attr_sessions[t['attribution']] += len(t['sessions'])
+    label = next((k for k in tab if k.lower() == name.lower()), None)
+    status = 'ok' if label else 'attribution_unavailable' if not tab else 'not_found'
+    return dict(requested=clean(name), status=status, attribution_sessions=attr_sessions,
+                unallocated=dict(calls=un['calls'], share_of_calls=_share(un['calls'], total),
+                                 note='calls whose session has no state.db project (Claude Code and SDK sources, home folder, sessions missing from state.db); '
+                                      'never assigned to any project'),
+                attribution_note='explicit = git repository root recorded; inferred = working-directory base name only; unavailable = neither',
+                projects=[dict(project=clean(k), attribution=t['attribution'], sessions=len(t['sessions']), calls=t['calls'])
+                          for k, t in sorted(tab.items(), key=lambda kv: (-kv[1]['calls'], kv[0]))[:10]])
+
+
 RULES = (r01_tool_output, r02_repeated_reads, r03_context_growth, r04_cache_rebuilds, r05_model_allocation,
-         r06_delegation, r07_failures, r08_anomalies, r09_budgets, r10_quality, r12_compression)
+         r06_delegation, r07_failures, r08_anomalies, r09_budgets, r10_quality, r12_compression, r13_latency, r15_tool_candidates)
 
 
 # ---- ranking and assembly ------------------------------------------------------------------------------------------
@@ -934,14 +1378,35 @@ def _finite(v, path='$'):
             _finite(x, f'{path}[{i}]')
 
 
-def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None, rules=None, snap=None):
+def valid_project(name):
+    """A project is named by a plain label (a directory base name): never a path."""
+    return isinstance(name, str) and 0 < len(name) <= 64 and not re.search(r'[\\/]', name) and not _CTRL.search(name)
+
+
+def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None, rules=None, snap=None, project=None):
     s = snap or Snapshot(home, only, days, now, source, claude_dir, multipliers)
-    fs, errors = [], []
-    for rule in rules or RULES:
+    fs, errors, proj, full = [], [], None, s
+    if project is not None:
+        if not valid_project(project):
+            raise ValueError('project must be a plain name, not a path')
+        proj = project_block(full, project)
+        # not found / nothing attributable: the view is empty, no rule runs and nothing is assigned to the project
+        s = full.for_project(project)
+    for rule in (rules or RULES) if proj is None or proj['status'] == 'ok' else ():
         try:
             fs += rule(s)
         except Exception as e:  # noqa: BLE001 - one broken rule must not hide the others; it is reported
             errors.append(dict(rule=rule.__name__.split('_')[0].upper(), error=type(e).__name__))
+    if proj is not None and proj['status'] == 'ok':
+        try:
+            fs += r14_project(full, project)
+        except Exception as e:  # noqa: BLE001
+            errors.append(dict(rule='R14', error=type(e).__name__))
+        label, attr = next((full.project_of(sid) for sid in s.by_session), (clean(project), 'unavailable'))
+        for f in fs:  # a project-scoped finding is a different subject from the same rule over all work
+            f['scope'].setdefault('project', clean(label))
+            f['scope'].setdefault('project_attribution', attr)
+            f['id'] = _fid(f['rule'], f['id'], label.lower())
     _mark_overlaps(fs)
     fs.sort(key=rank_key)
     groups = _group(fs)
@@ -966,6 +1431,8 @@ def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, m
                notes=['impacts are not additive: findings can describe the same calls (see overlaps_with and groups)',
                       'weighted units are a proxy, not billing; subscription limits are not visible',
                       'nothing is changed or run automatically'])
+    if proj is not None:
+        doc['project'] = proj
     _finite(doc)
     return doc
 
@@ -1069,6 +1536,16 @@ def render(doc, top=DEFAULT_TOP, show_all=False):
     c, o = doc['coverage'], doc['observed']
     srcs = ', '.join(doc['capabilities']) or 'no source'
     lines = ['TOKENSCOPE / OPTIMISE', f"Last {doc['window_days']:g} days · {srcs} · {len(doc['profiles'])} profile(s)", '']
+    p = doc.get('project')
+    if p:
+        a, u = p['attribution_sessions'], p['unallocated']
+        lines += [f"Project: {clean(p['requested'])} ({p['status'].replace('_', ' ')})",
+                  f"  sessions by attribution: {a['explicit']} explicit, {a['inferred']} inferred, {a['unavailable']} unavailable",
+                  f"  unallocated (never assigned to a project): {u['calls']:,} calls ({_pct(u['share_of_calls'])})", '']
+        if p['status'] != 'ok':
+            return '\n'.join(lines + [('No session of this window could be attributed to any project (state.db session metadata is needed)'
+                                       if p['status'] == 'attribution_unavailable' else
+                                       'No such project in this window. Known: ' + (', '.join(x['project'] for x in p['projects']) or 'none')) + '.'])
     if doc['conclusion'] == 'no_data':
         return '\n'.join(lines + ['No calls recorded in this window. Make a few agent calls with the plugin enabled, or pass --days / --home.'])
     lines += ['Observed usage', f"  {_n(o['input_tokens'])} input tokens, {_n(o['output_tokens'])} output tokens",
@@ -1110,7 +1587,14 @@ def run(args):
     if args.source == 'claude-code' and args.profile and profile.CLAUDE_AGENT not in args.profile:
         print(f'tokenscope optimise: --source claude-code reports {profile.CLAUDE_AGENT} only; drop --profile or use --source all.')
         return 2
-    doc = build(home, args.profile, args.days, source=args.source, claude_dir=args.claude_dir, multipliers=args.multipliers)
+    project = getattr(args, 'project', None)
+    if project is not None and not valid_project(project):
+        print('tokenscope optimise: --project takes a project name (a directory base name), not a path.')
+        return 2
+    doc = build(home, args.profile, args.days, source=args.source, claude_dir=args.claude_dir, multipliers=args.multipliers, project=project)
+    if project is not None and doc['project']['status'] == 'not_found' and not args.json:
+        print(render(doc))
+        return 2
     if args.explain:
         f = explain(doc, args.explain)
         if f is None:
