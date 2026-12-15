@@ -63,6 +63,11 @@
       }
     },
     "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "groups": {
+      "description": "Additive within v1. Findings grouped into problems; every finding is in exactly one group. A group's impact is its primary finding's alone: sizes are never summed.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/group" }
+    },
     "conclusion": { "enum": ["recommendations", "observations_only", "no_supported_recommendation", "no_data"] },
     "rule_errors": {
       "type": "array",
@@ -71,6 +76,46 @@
     "notes": { "type": "array", "items": { "type": "string" } }
   },
   "$defs": {
+    "group": {
+      "type": "object",
+      "required": ["id", "title", "kind", "primary", "members", "findings", "scope", "evidence_level", "mechanism_status", "possible_mechanism",
+                   "alternative_explanations", "suggested_intervention", "risks", "verification_plan", "additive", "priority"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^G-[0-9a-f]{6}$" },
+        "priority": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "enum": ["actionable", "investigation", "observation", "evidence_collection", "verified_improvement"] },
+        "primary": { "type": "string", "description": "Finding id." },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "relation", "shared_sessions"],
+            "properties": {
+              "id": { "type": "string" },
+              "relation": { "enum": ["confirmed_common_mechanism", "likely_associated", "shared_observation", "independent"], "description": "To the primary. confirmed_common_mechanism needs a rule-declared relationship plus supporting session data; overlap alone is only shared_observation." },
+              "shared_sessions": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "findings": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "scope": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+        "sessions_affected": { "type": "integer", "minimum": 0 },
+        "evidence_level": { "enum": ["experimentally_verified", "observed", "inferred", "simulated", "insufficient_evidence"], "description": "Never stronger than the weakest evidence of the primary and its declared-related members." },
+        "observed": { "type": "object" },
+        "impact": { "type": "object" },
+        "why_it_matters": { "type": "string" },
+        "mechanism_status": { "enum": ["confirmed", "hypothesis", "unidentified"] },
+        "possible_mechanism": { "type": "string" },
+        "alternative_explanations": { "type": "array", "items": { "type": "string" } },
+        "suggested_intervention": { "type": "string" },
+        "risks": { "type": "array", "items": { "type": "string" } },
+        "intervention_risk": { "enum": ["low", "medium", "high"] },
+        "verification_plan": { "type": "object" },
+        "additive": { "const": false },
+        "note": { "type": "string" }
+      }
+    },
     "finding": {
       "type": "object",
       "required": ["id", "rule", "priority", "category", "title", "status", "evidence_level", "scope", "observation", "impact",
@@ -85,6 +130,12 @@
         },
         "title": { "type": "string" },
         "status": { "enum": ["verified", "investigate", "experiment", "observation", "collect_evidence"] },
+        "kind": { "enum": ["actionable", "investigation", "observation", "evidence_collection", "verified_improvement"], "description": "Additive. Mapped from status: investigate=actionable, experiment=investigation, observation, collect_evidence=evidence_collection, verified=verified_improvement." },
+        "possible_cause": { "type": "string", "description": "Additive. A hypothesis unless the rule's data supports it; may say the cause is not identified." },
+        "alternative_explanations": { "type": "array", "items": { "type": "string" }, "description": "Additive." },
+        "intervention_risk": { "enum": ["low", "medium", "high"], "description": "Additive. Declared per rule; used as a ranking tie-break, not a score." },
+        "group": { "type": "string", "pattern": "^G-[0-9a-f]{6}$", "description": "Additive. Id of the group this finding belongs to." },
+        "group_relation": { "enum": ["primary", "confirmed_common_mechanism", "likely_associated", "shared_observation", "independent"], "description": "Additive. Relation to the group's primary; `independent` = alone in its group." },
         "evidence_level": { "enum": ["experimentally_verified", "observed", "inferred", "simulated", "insufficient_evidence"] },
         "scope": {
           "type": "object",

@@ -233,14 +233,60 @@ def _fid(rule, *parts):
     return f"{rule}-{hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:6]}"
 
 
+# What each finding kind asks of the reader. Mapped from TIERS; `status` stays for compatibility.
+KINDS = ('actionable', 'investigation', 'observation', 'evidence_collection', 'verified_improvement')
+KIND_OF = dict(verified='verified_improvement', investigate='actionable', experiment='investigation',
+               observation='observation', collect_evidence='evidence_collection')
+# Declared per rule (or 'R04:<association>'): (possible cause, alternative explanations, intervention risk).
+# The cause is a hypothesis unless the rule's data supports it; UNIDENTIFIED rules cannot name a mechanism from the ledger.
+META = {
+    'R01': ('Large tool results enter the context and are re-sent on every later call until a compaction.',
+            ['The results were needed for the task', 'Few large results dominate: one tool setting, not a habit'], 'medium'),
+    'R02': ('The agent re-reads a file instead of relying on the earlier read in context.',
+            ['The file changed between reads (identical size does not prove identical content)', 'A verification re-read after an edit'], 'low'),
+    'R03': ('The history is rewritten or grows faster than the provider can serve it from cache, so most input is re-sent uncached.',
+            ['The task needs a large context', 'Long sessions are the hardest tasks', 'The cache expired during idle time'], 'high'),
+    'R04:idle': ('Sessions went idle past the provider\'s cache lifetime, so the next call rewrote the prefix.',
+                 ['The cache lifetime differs from the assumed 5 minutes', 'Gaps were waiting for a user, not a scheduling choice'], 'medium'),
+    'R04:context_rewrite': ('Compaction or pruning shortened the history, which broke the cached prefix.',
+                            ['A model or toolset change was involved', 'Compaction protects quality in long sessions'], 'medium'),
+    'R04:unexplained': ('Not identified from the ledger: something earlier in the prompt changed between calls.',
+                        ['Injected memory or files', 'System prompt or tool-schema changes', 'Provider-side cache eviction'], 'low'),
+    'R05': ('Usage is concentrated in one model; whether another model would do the work as well is not known.',
+            ['The dominant model is dominant because it suits the tasks', 'Task difficulty differs between models'], 'high'),
+    'R06': ('Not identified: each delegated child re-injects its own context, but whether that was necessary is unknown.',
+            ['Delegation improved quality or speed', 'Children did work the parent could not'], 'high'),
+    'R07': ('Not identified until the dominant error type is inspected (rate limits, timeouts and context overflow differ).',
+            ['A provider outage', 'Hook visibility: only failures the observer saw are counted'], 'low'),
+    'R08': ('Not identified: the outlier may be more work, a changed workload or a configuration change.',
+            ['More successful work also looks unusual', 'Too little baseline history'], 'low'),
+    'R09': ('Background or scheduled work used the configured window while interactive work needed room.',
+            ['The configured budget is lower than the real provider limit'], 'medium'),
+    'R10': ('The two profiles may differ in configuration, or only in task difficulty.',
+            ['Task mix', 'Several profiles compared: one gap can appear by chance'], 'high'),
+    'R12': ('The compression arm met its predeclared margin on the experiment suite.',
+            ['The suite does not represent all work'], 'medium'),
+}
+UNIDENTIFIED = frozenset(('R04:unexplained', 'R06', 'R07', 'R08'))
+RISKS = ('low', 'medium', 'high')
+
+
+def _mkey(rule, scope):
+    return f"{rule}:{scope['association']}" if rule == 'R04' and scope.get('association') else rule
+
+
 def finding(rule, key, *, category, title, status, level, scope, observation, impact, action, reason, tradeoffs,
-            verification, limitations, inspect, sessions=()):
+            verification, limitations, inspect, sessions=(), mech=()):
     assert status in TIERS and level in LEVELS
-    return dict(id=_fid(rule, key), rule=rule, category=category, title=title, status=status, evidence_level=level,
+    cause, alts, risk = META[_mkey(rule, scope)]
+    kind = KIND_OF[status]
+    return dict(id=_fid(rule, key), rule=rule, category=category, title=title, status=status, kind=kind, evidence_level=level,
                 scope=scope, observation=observation, impact=dict(impact, additive=False),
                 recommendation=dict(action=action, reason=reason, tradeoffs=list(tradeoffs)),
+                possible_cause=cause, alternative_explanations=list(alts),
+                intervention_risk='low' if kind in ('observation', 'evidence_collection') else risk,
                 verification=verification, limitations=list(limitations), inspect=list(inspect),
-                overlaps_with=[], _sessions=sorted(set(sessions)))
+                overlaps_with=[], _sessions=sorted(set(sessions)), _mech=sorted(set(mech)))
 
 
 def _tier_by_share(share):
@@ -446,7 +492,9 @@ def r03_context_growth(s):
                      'configured_threshold_only triggers use the meter threshold, not the provider window: lower evidence',
                      'Large context can be necessary for the task',
                      'No completed compression experiment' if not done else 'See the compression experiment finding'],
-        inspect=['tokenscope profile', 'tokenscope context'], sessions=[h['_sid'] for h in hits])]
+        inspect=['tokenscope profile', 'tokenscope context'], sessions=[h['_sid'] for h in hits],
+        # sessions where a non-weak trigger fired: the data a declared R03-R04 relationship is checked against
+        mech=[h['_sid'] for h in hits if set(h['triggers']) - {'configured_threshold_only'}])]
 
 
 def r04_cache_rebuilds(s):
@@ -553,7 +601,8 @@ def r05_model_allocation(s):
                                     basis='usage share; counterfactual ranges overlap or quality is unknown'),
                         action='Keep the current allocation; a controlled experiment is needed before any change.',
                         reason='No target model is cheaper per verified success with bounded intervals',
-                        tradeoffs=[], verification=verify, limitations=['Historical tasks per model differ in kind and difficulty'], **common)]
+                        tradeoffs=['Keeping the allocation forgoes a possible saving that is not yet measurable'], verification=verify,
+                        limitations=['Historical tasks per model differ in kind and difficulty'], **common)]
     best = cheaper[0]
     return [finding('R05', model, title=f'Simulation: {clean(best["target"])} could be cheaper per verified success than current work',
                     status='experiment', level='simulated', observation=dict(obs, target=clean(best['target']), verdict=best['verdict'],
@@ -618,7 +667,8 @@ def r07_failures(s):
                     basis='calls the observer saw fail; their token usage is usually unknown, not zero'),
         action='Look at the most common error type first (rate limits, timeouts, context overflow) before changing models.',
         reason='Repeated failures cost time and sometimes tokens, and can hide a configuration problem',
-        tradeoffs=[], verification=experiment('before_after_with_outcomes', 'current configuration', 'fix for the top error type',
+        tradeoffs=['Changing configuration before the cause is known can hide the real error'],
+        verification=experiment('before_after_with_outcomes', 'current configuration', 'fix for the top error type',
                                                metric='failed calls per verified success', commands=['tokenscope latency']),
         limitations=['Only failures the observer hook saw; provider-internal retries are invisible',
                      'Usage of failed calls is mostly unknown, so their cost is not counted'],
@@ -651,7 +701,8 @@ def r08_anomalies(s):
                     basis='robust z-score outliers; unusual is not the same as wasteful'),
         action='Open the flagged sessions and check whether the extra use matched extra work.',
         reason='An outlier against your own history is a place to look first',
-        tradeoffs=[], verification=dict(method='inspection', commands=['tokenscope anomalies', 'tokenscope profile --session <id>'], automatic=False),
+        tradeoffs=['An outlier can be legitimate work; reacting to it can cut useful use'],
+        verification=dict(method='inspection', commands=['tokenscope anomalies', 'tokenscope profile --session <id>'], automatic=False),
         limitations=['No workload or outcome normalisation: more successful work also looks unusual',
                      'Day-level metrics need enough covered history; unscored metrics are listed'],
         inspect=['tokenscope anomalies'], sessions=[sid_of[x['key']] for x in sess if x['key'] in sid_of])]
@@ -694,7 +745,8 @@ def r10_quality(s):
                         basis='tasks with a recorded pass/fail joined to their calls'),
             action='Record outcomes for real tasks (tests, checks) so cost per verified success can be compared.',
             reason='Without outcomes, fewer tokens cannot be told apart from worse work',
-            tradeoffs=[], verification=dict(method='evidence_collection',
+            tradeoffs=['Recording outcomes costs test runs and discipline before it pays back'],
+            verification=dict(method='evidence_collection',
                                             commands=['tokenscope outcome run --id <task> -- <test command>', 'tokenscope outcomes'],
                                             automatic=False),
             limitations=['Outcomes must be recorded by a check, never inferred from model output'],
@@ -718,7 +770,8 @@ def r10_quality(s):
                     share_of_window_input=None, basis='bootstrap 95% intervals do not overlap; different tasks per profile'),
         action='Run both configurations on the same task suite before moving work between them.',
         reason='Profiles usually do different kinds of work, so the gap may be task difficulty, not configuration',
-        tradeoffs=[], verification=experiment('paired_configuration_comparison', clean(lo['group']), clean(hi['group']),
+        tradeoffs=['Moving work to the cheaper profile may lower quality on tasks it was not built for'],
+        verification=experiment('paired_configuration_comparison', clean(lo['group']), clean(hi['group']),
                                               commands=['tokenscope eval --help', 'tokenscope outcomes --by profile']),
         limitations=['Association, not causation', 'Several profiles compared: one gap can appear by chance'],
         inspect=['tokenscope outcomes --by profile'])]
@@ -739,7 +792,7 @@ def r12_compression(s):
                              recommended_by_task_type={clean(t): clean(r['arm']) for t, r in sorted(recs.items())}),
             impact=dict(metric='weighted_units_per_task', value=None, qualifier='experimental', share_of_window_input=None,
                         basis='paired experiment on its own suite; see tokenscope compress-experiment report'),
-            action='Consider adopting the recommended arm for these task types; it is not enabled automatically.',
+            action='Adopt the recommended arm for these task types after reading the experiment report; it is not enabled automatically.',
             reason='Non-inferior within the predeclared margin and cheaper with a bounded interval, on the experiment suite',
             tradeoffs=['Results hold for the experiment\'s task types and suite, not for all work'],
             verification=dict(method='completed_paired_experiment', automatic=False,
@@ -760,11 +813,20 @@ def _share_of(f):
     return v if isinstance(v, (int, float)) else -1.0
 
 
+BASIS = ('observed', 'experimental', 'estimate', 'simulated', 'upper_bound')  # impact qualifiers, most measured first
+ACTIONABILITY = ('actionable', 'verified_improvement', 'investigation', 'observation', 'evidence_collection')
+
+
 def rank_key(f):
-    """Tier, then evidence strength, then measured before upper-bound sizes, then the finding's share of its own window
-    total, then rule and id for determinism. Shares of different totals (input tokens vs weighted units) are not one
-    scale; they only order findings that already tie on tier, evidence and size basis."""
-    return (TIERS.index(f['status']), LEVELS.index(f['evidence_level']), f['impact']['qualifier'] == 'upper_bound',
+    """Lexicographic, no numeric score. Each dimension only orders findings that tie on every earlier one:
+    1 evidence strength; 2 observed before estimated, simulated and upper-bound impact (a huge upper bound never
+    outranks a smaller measured problem); 3 actionability (kind); 4 scope: more affected sessions first; 5 lower
+    intervention risk; 6 outcome-backed before not; 7 findings that only support another finding's problem (overlap
+    demotion); then share of the finding's own window total (shares of different totals are not one scale, so this
+    is a late tie-break), rule and id for determinism."""
+    outcome = f['evidence_level'] == 'experimentally_verified' or (f['rule'] in ('R05', 'R10') and f['evidence_level'] != 'insufficient_evidence')
+    return (LEVELS.index(f['evidence_level']), BASIS.index(f['impact']['qualifier']), ACTIONABILITY.index(f['kind']),
+            -len(f.get('_sessions') or ()), RISKS.index(f['intervention_risk']), not outcome, bool(f.get('_demoted')),
             -_share_of(f), f['rule'], f['id'])
 
 
@@ -776,6 +838,89 @@ def _mark_overlaps(fs):
         sa = set(a['_sessions'])
         a['overlaps_with'] = sorted(b['id'] for b in fs if b is not a and sa and b['_sessions']
                                     and len(sa & set(b['_sessions'])) >= OVERLAP * min(len(sa), len(b['_sessions'])))
+
+
+# ---- grouping ------------------------------------------------------------------------------------------------------
+# Findings are grouped into problems only through relations a rule declares AND the data supports. Overlapping
+# sessions alone never imply a shared cause: undeclared overlap is only a `shared_observation`.
+RELATIONS = ('confirmed_common_mechanism', 'likely_associated', 'shared_observation', 'independent')
+CONFIRMABLE = frozenset([frozenset(('R03', 'R04:context_rewrite'))])  # growing context + a history rewritten, same sessions
+ASSOCIABLE = frozenset(frozenset(p) for p in (('R01', 'R03'), ('R02', 'R03'), ('R01', 'R02'), ('R03', 'R04:idle'),
+                                              ('R03', 'R04:unexplained'), ('R01', 'R04:context_rewrite')))
+MECHANISM_TEXT = {'confirmed_common_mechanism': 'Long, growing sessions and cache rebuilds that rewrite history occur in the same sessions: '
+                  'the history is being rewritten as the context grows (declared relationship, supported by the session data).'}
+
+
+def _relation(a, b):
+    """(relation, shared sessions) of b to a. Needs >= OVERLAP of the smaller session set shared, else independent."""
+    sa, sb = set(a['_sessions']), set(b['_sessions'])
+    n = len(sa & sb)
+    if not n or n < OVERLAP * min(len(sa), len(sb)):
+        return 'independent', n
+    pair = frozenset((_mkey(a['rule'], a['scope']), _mkey(b['rule'], b['scope'])))
+    if pair in CONFIRMABLE:
+        r03, r04 = (a, b) if a['rule'] == 'R03' else (b, a)
+        m = set(r03['_mech']) & set(r04['_sessions'])
+        if m and len(m) >= OVERLAP * min(len(r03['_mech']), len(r04['_sessions'])):
+            return 'confirmed_common_mechanism', n
+    if pair in CONFIRMABLE or pair in ASSOCIABLE:
+        return 'likely_associated', n
+    return 'shared_observation', n
+
+
+def _group(fs):
+    """Group findings (already ranked): each joins the group of the primary it relates to most strongly, else starts
+    its own. No chaining: members relate to their primary, never only to each other. Marks f['group'], f['group_relation'],
+    f['_demoted'] and returns the groups, in primary rank order."""
+    groups = []
+    for f in fs:
+        best = None
+        for g in groups:
+            rel, n = _relation(g['_primary'], f)
+            if rel != 'independent' and (best is None or RELATIONS.index(rel) < RELATIONS.index(best[1])):
+                best = (g, rel, n)
+        if best:
+            g, rel, n = best
+            g['members'].append(dict(id=f['id'], relation=rel, shared_sessions=n))
+            g['_findings'].append(f)
+            f['group'], f['group_relation'], f['_demoted'] = g['id'], rel, True
+        else:
+            g = dict(id='G-' + f['id'].split('-')[1], _primary=f, _findings=[f], members=[])
+            groups.append(g)
+            f['group'], f['group_relation'], f['_demoted'] = g['id'], 'primary', False
+    for g in groups:
+        if not g['members']:
+            g['_primary']['group_relation'] = 'independent'
+    return groups
+
+
+def _summarise(g):
+    p, fs = g['_primary'], g['_findings']
+    tied = [p] + [f for f, m in zip(fs[1:], g['members']) if m['relation'] in ('confirmed_common_mechanism', 'likely_associated')]
+    confirmed = any(m['relation'] == 'confirmed_common_mechanism' for m in g['members'])
+    key = _mkey(p['rule'], p['scope'])
+    status = 'confirmed' if confirmed else 'unidentified' if key in UNIDENTIFIED or p['evidence_level'] == 'insufficient_evidence' else 'hypothesis'
+    sessions = {s for f in fs for s in f['_sessions']}
+    cause = p['possible_cause']
+    if status == 'unidentified' and not cause.startswith('Not identified'):
+        cause = 'Not established with the evidence available: ' + cause[0].lower() + cause[1:]
+    scope = {}
+    for f in fs:
+        for k, v in f['scope'].items():
+            scope.setdefault(k, set()).update(v if isinstance(v, list) else [v])
+    alts = list(p['alternative_explanations'])
+    if g['members'] and not confirmed:
+        alts.append('The overlap may be coincidence: long sessions contain more of everything, so findings share sessions without sharing a cause')
+    return dict(
+        id=g['id'], title=p['title'], kind=p['kind'], primary=p['id'], members=g['members'], findings=[f['id'] for f in fs],
+        scope={k: sorted(v) for k, v in sorted(scope.items())}, sessions_affected=len(sessions),
+        # never stronger than the weakest evidence of the primary and the members it is tied to by a declared relation
+        evidence_level=max((f['evidence_level'] for f in tied), key=LEVELS.index),
+        observed=p['observation'], impact=p['impact'], why_it_matters=p['recommendation']['reason'],
+        mechanism_status=status, possible_mechanism=MECHANISM_TEXT['confirmed_common_mechanism'] if confirmed else cause,
+        alternative_explanations=alts, suggested_intervention=p['recommendation']['action'],
+        risks=list(p['recommendation']['tradeoffs']), intervention_risk=p['intervention_risk'], verification_plan=p['verification'],
+        additive=False, note='impact is the primary finding\'s alone; related findings describe the same sessions and are not added')
 
 
 def _finite(v, path='$'):
@@ -799,20 +944,26 @@ def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, m
             errors.append(dict(rule=rule.__name__.split('_')[0].upper(), error=type(e).__name__))
     _mark_overlaps(fs)
     fs.sort(key=rank_key)
+    groups = _group(fs)
+    fs.sort(key=rank_key)  # again with overlap demotion: findings that only support another's problem rank after it
+    groups = [_summarise(g) for g in groups]
+    for i, g in enumerate(groups, 1):
+        g['priority'] = i
     for i, f in enumerate(fs, 1):
         f['priority'] = i
-        f.pop('_sessions', None)
+        for k in ('_sessions', '_mech', '_demoted'):
+            f.pop(k, None)
     actionable = [f for f in fs if f['status'] in ('verified', 'investigate', 'experiment')]
     doc = dict(schema=SCHEMA, label=LABEL, generated_at=_iso(s.now), window_days=s.days, source=s.source,
                profiles=sorted({clean(r['profile']) for r in s.rows}),
                observed=dict(calls=len(s.rows), input_tokens=s.input_total, output_tokens=sum(r['output_tokens'] for r in s.rows if usage_known(r)),
                              cache_read_share_of_input=_share(sum(r['cached_input_tokens'] or 0 for r in s.rows if usage_known(r)), s.input_total),
                              weighted_units=round(s.weighted_total)),
-               coverage=coverage(s), capabilities=capabilities(s), findings=fs,
+               coverage=coverage(s), capabilities=capabilities(s), findings=fs, groups=groups,
                conclusion=('no_data' if not s.rows else 'recommendations' if actionable else
                            'observations_only' if fs else 'no_supported_recommendation'),
                rule_errors=errors,
-               notes=['impacts are not additive: findings can describe the same calls (see overlaps_with)',
+               notes=['impacts are not additive: findings can describe the same calls (see overlaps_with and groups)',
                       'weighted units are a proxy, not billing; subscription limits are not visible',
                       'nothing is changed or run automatically'])
     _finite(doc)
@@ -821,7 +972,7 @@ def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, m
 
 def explain(doc, fid):
     """The finding whose id is `fid`, or whose rule is `fid` when that rule produced exactly one finding."""
-    hits = [f for f in doc['findings'] if f['id'] == fid] or [f for f in doc['findings'] if f['rule'] == fid.upper()]
+    hits = [g for g in doc.get('groups', []) if g['id'] == fid] or [f for f in doc['findings'] if f['id'] == fid] or [f for f in doc['findings'] if f['rule'] == fid.upper()]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -888,6 +1039,32 @@ def render_finding(f, full=False):
     return lines
 
 
+_REL_TEXT = {'confirmed_common_mechanism': 'confirmed common mechanism', 'likely_associated': 'likely associated',
+             'shared_observation': 'shares sessions only', 'independent': 'independent'}
+
+
+def render_group(g, doc, full=False):
+    by = {f['id']: f for f in doc['findings']}
+    p = by[g['primary']]
+    lines = [f"PROBLEM {g['priority']}  [{_TIER_TEXT[p['status']]}]  {g['id']}", f"  {clean(g['title'], 120)}"]
+    sc = ', '.join(f"{k} {clean(', '.join(v))}" for k, v in g['scope'].items() if k != 'source')
+    if sc:
+        lines.append(f'  Scope: {sc}' + (f" ({g['sessions_affected']} session(s))" if g['sessions_affected'] else ''))
+    imp = _impact_line(p)
+    if imp:
+        lines.append(f'  Observed: {imp}')
+    lines += [f"  Why it matters: {g['why_it_matters']}", f"  Evidence: {_LEVEL_TEXT[g['evidence_level']]}",
+              f"  Possible cause ({g['mechanism_status']}): {g['possible_mechanism']}",
+              f"  Other explanations: {'; '.join(g['alternative_explanations'][:2])}", f"  Change: {g['suggested_intervention']}"]
+    if g['risks']:
+        lines.append(f"  Risk: {g['risks'][0]}")
+    lines.append(f"  Verify: {g['verification_plan'].get('method', '').replace('_', ' ')}")
+    for m in g['members']:
+        lines.append(f"  Also: {m['id']} {clean(by[m['id']]['title'], 80)} ({_REL_TEXT[m['relation']]}; sizes not added)")
+    lines.append(f"  Inspect: {p['inspect'][0]}")
+    return lines
+
+
 def render(doc, top=DEFAULT_TOP, show_all=False):
     c, o = doc['coverage'], doc['observed']
     srcs = ', '.join(doc['capabilities']) or 'no source'
@@ -903,16 +1080,21 @@ def render(doc, top=DEFAULT_TOP, show_all=False):
     if c['gaps_over_12h']:
         lines.append(f"  {c['gaps_over_12h']} gap(s) over 12h with no calls (longest {c['longest_gap_hours']}h)")
     fs = doc['findings']
-    shown = fs if show_all else fs[:top]
-    for f in shown:
-        lines += [''] + render_finding(f)
+    gs = doc.get('groups') or []
+    # default: problems (grouped findings); --all: every individual finding; --explain <id> reaches either
+    items, noun = (fs, 'finding') if show_all or not gs else (gs, 'problem')
+    shown = items if show_all else items[:top]
+    for x in shown:
+        lines += [''] + (render_finding(x) if noun == 'finding' else render_group(x, doc))
     lines.append('')
     if doc['conclusion'] == 'no_supported_recommendation':
         lines.append('No sufficiently supported optimisation recommendation is available for this window.')
     elif doc['conclusion'] == 'observations_only':
         lines.append('No change is recommended yet: the findings above are observations or evidence to collect.')
-    if len(fs) > len(shown):
-        lines.append(f'{len(fs) - len(shown)} more finding(s): --all, or --explain <id>.')
+    if len(items) > len(shown):
+        lines.append(f'{len(items) - len(shown)} more {noun}(s): --all, or --explain <id>.')
+    elif noun == 'problem' and len(fs) > len(gs):
+        lines.append(f'{len(fs)} findings in {len(gs)} problem(s): --all lists every finding.')
     if doc['rule_errors']:
         lines.append('Rules that failed: ' + ', '.join(f"{e['rule']} ({e['error']})" for e in doc['rule_errors']))
     lines += ['NEXT STEP', '  tokenscope optimise --explain <id> for evidence, risks and how to verify.',
@@ -932,10 +1114,11 @@ def run(args):
     if args.explain:
         f = explain(doc, args.explain)
         if f is None:
-            ids = ', '.join(x['id'] for x in doc['findings']) or 'none'
+            ids = ', '.join(x['id'] for x in doc.get('groups', []) + doc['findings']) or 'none'
             print(f'tokenscope optimise: no single finding {clean(args.explain)!r} in this window (ids: {ids})')
             return 2
-        print(json.dumps(f, indent=2, allow_nan=False) if args.json else '\n'.join(render_finding(f, full=True)))
+        print(json.dumps(f, indent=2, allow_nan=False) if args.json else
+              '\n'.join(render_group(f, doc) if f['id'].startswith('G-') else render_finding(f, full=True)))
         return 0
     if args.json:
         print(json.dumps(doc, indent=2, allow_nan=False))

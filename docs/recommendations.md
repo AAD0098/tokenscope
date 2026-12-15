@@ -97,15 +97,35 @@ There are no confidence percentages. Evidence level and size are separate fields
 
 ## Ranking
 
-Findings are sorted by a fixed key, not a score:
+Findings and problems are sorted by a fixed lexicographic key, not a score. Each dimension only orders items that tie on every earlier one:
 
-1. **Status tier**: `verified` → `investigate` → `experiment` → `observation` → `collect_evidence`. A finding is `investigate` when it touches >= 1% of the window's input tokens (or weighted units for R03); otherwise it is an `observation`. R05/R10 with too few outcomes are `collect_evidence`.
-2. **Evidence level**, strongest first.
-3. **Measured sizes before upper bounds** (`chars/4 × later calls` estimates rank after observed values).
-4. **Share of its own window total** (input tokens or weighted units). Shares of different totals are not one scale. They only break ties between findings that already match on tier, evidence and size basis. No unit is converted.
-5. Rule, then id, for determinism.
+1. **Evidence level**, strongest first (`experimentally_verified` → `observed` → `inferred` → `simulated` → `insufficient_evidence`).
+2. **Impact basis**: observed before experimental, estimated, simulated and upper-bound. A 100M-token upper bound never outranks a smaller, reliably observed problem.
+3. **Actionability** (`kind`): `actionable`, `verified_improvement`, `investigation`, `observation`, `evidence_collection`.
+4. **Scope and recurrence**: more affected sessions first.
+5. **Intervention risk**, declared per rule: `low` before `medium` before `high`. Observations and evidence collection are `low`.
+6. **Outcome evidence**: findings backed by verified outcomes or a completed experiment first.
+7. **Overlap demotion**: a finding that only supports another finding's problem ranks after it.
+8. Then, as a late tie-break, the share of the finding's own window total (shares of different totals are not one scale), rule and id for determinism.
 
-The text view shows 5 findings (`--top N`, `--all`). The dashboard and report show the top 5.
+`kind` is mapped from `status` (`investigate`=`actionable`, `experiment`=`investigation`, `observation`, `collect_evidence`=`evidence_collection`, `verified`=`verified_improvement`); `status` is kept for compatibility.
+
+## Problems: grouped findings
+
+The text view shows **problems** (top 5; `--top N`). `--all` lists every individual finding; `--explain <id>` takes a finding id, a group id (`G-xxxxxx`) or a unique rule.
+
+A finding joins the group of the highest-ranked primary it relates to most strongly. Relations are measured only through shared sessions (at least half of the smaller finding's sessions), so findings that merely sit in the same profile, or share fewer sessions, stay independent. Each member carries a relation to its primary:
+
+| relation | meaning |
+| --- | --- |
+| `confirmed_common_mechanism` | a rule-declared relationship **and** supporting data. Today only R03 (a non-weak trigger fired) + R04 `context_rewrite` in the same sessions. |
+| `likely_associated` | declared as plausibly related (R01/R02/R03 and R03/R04 pairs), data supports the overlap, mechanism not shown |
+| `shared_observation` | the same sessions, no declared relationship: overlap alone never implies a cause |
+| `independent` | nothing shared; the finding is alone in its group |
+
+Each group answers: what was observed (the primary's metrics), why it matters, evidence level (never stronger than the weakest of the primary and its `confirmed`/`likely` members), possible mechanism (`mechanism_status`: `confirmed`, `hypothesis` or `unidentified`), alternative explanations, suggested intervention, risks and a verification plan. The group's impact is its primary's alone and `additive` stays `false`; nothing is summed.
+
+The text view shows 5 problems. The dashboard and report still show the top 5 findings.
 
 ## Overlaps: never add the sizes
 
@@ -166,9 +186,9 @@ Each finding carries a `verification` block. For actionable findings this is a s
 
 Schema: [`schemas/recommendations.json`](../schemas/recommendations.json) (`tokenscope.recommendations.v1`, JSON Schema 2020-12).
 
-- Top level: `schema`, `label`, `generated_at`, `window_days`, `source`, `profiles`, `observed`, `coverage`, `capabilities`, `findings`, `conclusion`, `rule_errors`, `notes`.
+- Top level: `schema`, `label`, `generated_at`, `window_days`, `source`, `profiles`, `observed`, `coverage`, `capabilities`, `findings`, `conclusion`, `rule_errors`, `notes`. Additive in v1: `groups[]` (see above; `findings[]` is unchanged and complete).
 - `conclusion`: one of `recommendations`, `observations_only`, `no_supported_recommendation` or `no_data`.
-- Each finding: `id` (`R03-bfbbcd`; stable for the same rule and subject), `rule`, `priority`, `category`, `title`, `status`, `evidence_level`, `scope`, `observation`, `impact`, `recommendation`, `verification`, `limitations`, `inspect`, `overlaps_with`.
+- Each finding: `id` (`R03-bfbbcd`; stable for the same rule and subject), `rule`, `priority`, `category`, `title`, `status`, `evidence_level`, `scope`, `observation`, `impact`, `recommendation`, `verification`, `limitations`, `inspect`, `overlaps_with`. Additive: `kind`, `possible_cause`, `alternative_explanations`, `intervention_risk`, `group`, `group_relation`.
 - `impact` holds `{metric, value, qualifier, basis, additive:false}`.
 - Unknown values are `null`. Non-finite numbers raise an error instead of being written.
 
