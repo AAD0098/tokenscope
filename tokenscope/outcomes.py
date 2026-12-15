@@ -74,7 +74,10 @@ def _ts(v):
         try:
             t = float(v)
         except (TypeError, ValueError):
-            t = datetime.datetime.fromisoformat(str(v).strip().replace('Z', '+00:00')).timestamp()
+            try:
+                t = datetime.datetime.fromisoformat(str(v).strip().replace('Z', '+00:00')).timestamp()
+            except (OSError, OverflowError):  # before 1970 or past year 9999 on Windows
+                raise ValueError('bad time') from None
     if not math.isfinite(t):
         raise ValueError('bad time')
     return t
@@ -286,7 +289,7 @@ def store_path(home):
     return home.joinpath(*STORE)
 
 
-def load_store(home, since_days=None):
+def load_store(home, since_days=None, now=None):
     """(tasks, stats). Duplicate ids (a crash or an older tool) keep the LAST line and are counted."""
     path = store_path(home)
     if not path.is_file():
@@ -302,7 +305,7 @@ def load_store(home, since_days=None):
     tasks = list({t['id']: t for t in parsed}.values())
     stats = dict(duplicates_ignored=len(parsed) - len(tasks), unreadable_lines=sum(1 for a, b in zip(lines, kept) if a != b))
     if since_days is not None:
-        now = time.time()
+        now = time.time() if now is None else now
         cut = now - since_days * 86400
         stats['future_recorded_at'] = sum(t['recorded_at'] is not None and t['recorded_at'] > now + CLOCK_SLACK for t in tasks)
         tasks = [t for t in tasks if t['recorded_at'] is not None and cut <= t['recorded_at'] <= now + CLOCK_SLACK]

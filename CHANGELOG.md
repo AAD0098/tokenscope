@@ -29,6 +29,12 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 - Dashboard memory grew without bound: route payloads and single-flight locks were never pruned, and scan locks leaked when a scan was evicted mid-flight (948 + 132 locks after 400 refresh cycles, still growing). One bounded cache (`tokenscope/ttlcache.py`) now holds at most 256 route payloads and 8 scans (2M-cell budget). Flight records exist only while computing, failures are shared with waiters and never cached, and scans are released 5 s after the last route finishes.
 - Claude Code: a response stored while still streaming (one content block over 120 s) kept its partial `output_tokens`. A later ingest now completes the row in place, never lowers a value and never adds a row.
 - Context alert: two chats finishing a call at the same moment could overwrite each other's `alert-state.json` entry, causing a repeated or missed warning. The state update is now serialised by a lock file (`alert-state.json.lock`) with a 0.25 s bounded wait; on timeout or a lock error it falls back to the previous best-effort write, so the hook never blocks or raises. See `docs/context-alert.md`.
+- A time before 1970 or after year 9999 in an outcome (`started_at`, `recorded_at`, `outcome record --start/--end`) raised `OSError` on Windows and crashed `outcomes`, or hid every outcome from `optimise`. It is now the ordinary "bad time" input error naming the line.
+- `tokenscope optimise` R09 (budgets) measured its 7-day window over only the last `--days` days, understating use for `--days` 1 to 6. It now always reads the last 7 days and reports `window_days` 7.
+- `--days inf`, `1e999` or `nan` on any command that takes a number of days (and the other options that share its check, such as `--since`, `--threshold` and `--ttl`) is now rejected with the usual usage error instead of a traceback.
+- `tokenscope optimise` filtered the outcome store by the wall clock rather than the snapshot's clock, so with an explicit `now` outcomes and ledger rows could cover different windows. Both now use the snapshot clock.
+- `tokenscope optimise` R12: five newer in-progress compression experiments no longer hide an older verified one, and an experiment manifest deleted during the run is skipped.
+- `tokenscope optimise` R04 no longer counts a rebuild after a zero-input call as a large append.
 
 ## [0.8.1] - 2026-12-14
 

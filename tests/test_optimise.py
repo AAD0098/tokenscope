@@ -1,5 +1,6 @@
 """`tokenscope optimise`: rules, evidence gates, ranking, contract, surfaces and adversarial input (docs/recommendations.md)."""
 
+import argparse
 import json
 import math
 import os
@@ -552,6 +553,85 @@ def test_bounded_runtime_on_a_large_synthetic_window(n):
     t = time.perf_counter()
     d = doc_of(snap(rows=rows, results=rs))
     assert time.perf_counter() - t < 20 and errors(d, SCHEMA) == []
+
+
+# ---- follow-ups: window and boundary fixes ---------------------------------------------------------------------
+
+def test_r09_week_window_is_not_cut_by_a_short_days_window():
+    rows = [dict(r, provider='p') for r in (row('a', 0, NOW - 3600, 0, out=1000), row('a', 1, NOW - 3 * 86400, 0, out=1000))]
+    full = op.attrib.windows_report(rows, NOW)['routes']['p']['week']['used']
+    limits = {'p': {'week': full / 0.9}}  # both calls together are 90% of the week budget, one alone 45%
+    for days in (1, 3, 7):
+        (f,) = op.r09_budgets(snap(rows=rows, days=days, route_limits=limits))
+        (w,) = [w for w in f['observation']['windows'] if w['window'] == 'week']
+        assert w['used'] == full, days
+
+
+def test_days_inf_is_a_cli_error_not_a_traceback(capsys):
+    from tokenscope.cli import _positive, main
+    for text in ('inf', '1e999', 'nan'):
+        with pytest.raises(argparse.ArgumentTypeError):
+            _positive(text)
+    for cmd in ('optimise', 'windows', 'profile'):
+        with pytest.raises(SystemExit) as e:
+            main([cmd, '--days', 'inf'])
+        assert e.value.code == 2
+    assert 'must be a finite number' in capsys.readouterr().err
+
+
+def outcome_home(tmp_path, recorded):
+    from test_v2 import make_home
+    home = make_home(tmp_path)
+    p = outcomes.store_path(home)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(''.join(json.dumps(dict(id=k, passed=True, recorded_at=v)) + '\n' for k, v in recorded.items()), encoding='utf-8')
+    return home
+
+
+def test_outcome_store_uses_the_snapshot_clock_and_bounded_days(tmp_path):
+    now = 1_000_000_000  # far in the past: wall-clock time.time() can never be near it, so reverting the fix fails
+    home = outcome_home(tmp_path, {'recent': now - 3600, 'old': now - 400 * 86400})
+    s = op.Snapshot(home, days=10_000, now=now)  # days bound to 366
+    assert [t['id'] for t in s.tasks] == ['recent']
+
+
+class _Gone:
+    stem = name = 'gone'
+
+    def stat(self):
+        raise FileNotFoundError('deleted mid-run')
+
+
+def test_experiments_in_progress_do_not_hide_an_older_verified_one(tmp_path, monkeypatch):
+    from tokenscope import compressexp
+    d = compressexp.exp_dir(tmp_path)
+    d.mkdir(parents=True)
+    for i in range(8):  # e0 is the oldest and the only complete one
+        (d / f'e{i}.json').write_text('{}')
+        os.utime(d / f'e{i}.json', (NOW - 1000 + i * 10,) * 2)
+    monkeypatch.setattr(compressexp, 'report', lambda home, name, resamples: dict(status='complete' if name == 'e0' else 'incomplete'))
+    assert 'e0' in [n for n, rep in op._experiments(tmp_path) if rep['status'] == 'complete']
+
+
+def test_experiment_deleted_mid_run_is_skipped(tmp_path, monkeypatch):
+    from tokenscope import compressexp
+    d = compressexp.exp_dir(tmp_path)
+    d.mkdir(parents=True)
+    (d / 'ok.json').write_text('{}')
+    real = Path.glob
+    monkeypatch.setattr(Path, 'glob', lambda self, pat: [*real(self, pat), _Gone()] if self == d else real(self, pat))
+    monkeypatch.setattr(compressexp, 'report', lambda home, name, resamples: dict(status='complete'))
+    assert [n for n, _ in op._experiments(tmp_path)] == ['ok']
+
+
+def test_r04_rebuild_after_a_zero_input_call_is_not_a_large_append():
+    rows = []
+    for i in range(12):
+        t = T0 + i * 10_000
+        rows.append(row(f's{i}', 0, t, 0, out=10))
+        rows.append(row(f's{i}', 1, t + 900, 60_000, read=0, write=60_000))
+    (f,) = op.r04_cache_rebuilds(snap(rows=rows))
+    assert f['scope']['association'] == 'idle' and f['observation']['rebuilds'] == 12
 
 
 # ---- grouping, ranking and actionability (labelled fixtures, defined before the assertions) -----------------------

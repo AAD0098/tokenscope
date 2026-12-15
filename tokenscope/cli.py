@@ -309,8 +309,8 @@ def _positive(text):
         value = float(text)
     except ValueError:
         value = 0
-    if not value >= 1:
-        raise argparse.ArgumentTypeError('must be a number >= 1')
+    if not (value >= 1 and math.isfinite(value)):  # inf would pass `>= 1` and crash later
+        raise argparse.ArgumentTypeError('must be a finite number >= 1')
     return value
 
 

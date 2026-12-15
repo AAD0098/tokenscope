@@ -144,7 +144,7 @@ class Snapshot:
         self.hcfg = hermesconfig.Reader(self.home)  # allowlisted Hermes settings, read lazily and only when a finding needs one
         self.outcome_note = None
         try:
-            self.tasks = outcomes.load_store(self.home, days)[0]
+            self.tasks = outcomes.load_store(self.home, days, self.now)[0]
         except outcomes.NoOutcomes:
             self.tasks = []
         except (outcomes.InputError, OSError, ValueError) as e:  # unreadable store: degrade, never crash or echo paths
@@ -259,17 +259,27 @@ def _valid_result(r):
 
 
 def _experiments(home):
-    """[(name, compressexp.report)] for at most MAX_EXPERIMENTS experiments; unreadable ones are skipped."""
+    """[(name, compressexp.report)], newest first, until MAX_EXPERIMENTS complete ones are read; unreadable ones are listed as None."""
     from . import compressexp
     d = compressexp.exp_dir(home)
     if not d.is_dir():
         return []
-    out = []
-    for p in sorted(d.glob('*.json'), key=lambda p: (-p.stat().st_mtime, p.name))[:MAX_EXPERIMENTS]:  # newest first
+    aged = []
+    for p in d.glob('*.json'):
         try:
-            out.append((p.stem, compressexp.report(home, p.stem, resamples=200)))
+            aged.append((-p.stat().st_mtime, p.name, p.stem))
+        except OSError:  # deleted while we listed
+            continue
+    out, complete = [], 0
+    for _, _, stem in sorted(aged):  # newest first; in-progress experiments do not use up the cap
+        try:
+            rep = compressexp.report(home, stem, resamples=200)
         except Exception:  # noqa: BLE001 - a broken manifest must not break the report; it is listed as unreadable
-            out.append((p.stem, None))
+            rep = None
+        out.append((stem, rep))
+        complete += bool(rep and rep.get('status') == 'complete')
+        if complete >= MAX_EXPERIMENTS:
+            break
     return out
 
 
@@ -912,7 +922,7 @@ def r04_cache_rebuilds(s):
         calls = _main_calls(rs)
         for i, gap, idle in profile._rebuilds(calls):
             a, b = calls[i - 1], calls[i]
-            if (b['cached_input_tokens'] or 0) >= APPEND * a['input_tokens']:
+            if a['input_tokens'] and (b['cached_input_tokens'] or 0) >= APPEND * a['input_tokens']:
                 kind = 'large_append'  # the whole earlier prefix was read from cache: new content, not a rebuild
             else:
                 kind = ('idle' if idle else 'model_switch' if (a['model'] or '') != (b['model'] or '')
@@ -1150,7 +1160,8 @@ def r08_anomalies(s):
 def r09_budgets(s):
     if not s.route_limits:
         return []
-    w = attrib.windows_report(s.rows, s.now, multipliers=s.mult, meta=s.meta, route_limits=s.route_limits)
+    week = [r for r in s.all_rows if r['started_at'] >= s.now - 7 * 86400]  # the 7d window, whatever --days is
+    w = attrib.windows_report(week, s.now, multipliers=s.mult, meta=s.meta, route_limits=s.route_limits)
     hot = []
     for route, spans in sorted(w['routes'].items()):
         for span, v in sorted(spans.items()):
@@ -1163,7 +1174,7 @@ def r09_budgets(s):
     return [finding(
         'R09', 'budgets', category='budget_pressure', title='A configured usage budget is nearly used',
         status='investigate', level='observed', scope=dict(source=s.source, routes=sorted({h['route'] for h in hot})),
-        observation=dict(windows=hot, interactive_reserve=w['interactive_reserve'], window_days=s.days),
+        observation=dict(windows=hot, interactive_reserve=w['interactive_reserve'], window_days=7),
         impact=dict(metric='pct_of_configured_limit', value=max(h['pct_of_limit'] for h in hot), qualifier='observed',
                     share_of_window_input=None, basis='your own limits.json budget in weighted units; not the provider\'s subscription limit'),
         action='Check which background or scheduled work used the window, and keep room for interactive work.',
