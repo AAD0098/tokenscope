@@ -213,19 +213,47 @@ const safe = (s) => {
 
 // ---- data ----------------------------------------------------------------------------------------------
 // phase: loading | failed (network/HTTP) | done. A payload's own `status` (error/unavailable) is handled by Async.
+// Last payload per request, kept in memory for this window only (never written anywhere): reopening the tab paints
+// it at once and revalidates, instead of showing "Loading" for data it had a moment ago. Bounded by the handful of
+// section x scope URLs this page can request.
+const lastPayload = new Map();
+const LAST_MAX = 32;
+const withParam = (url, kv) => url + (url.includes("?") ? "&" : "?") + kv;
+
 function useApi(path, nonce, scope) {
-  const [s, setS] = useState({ phase: "loading", data: null, error: null, scope });
+  // No profile and no all=1: the server answers for this host's active profile. Combined is an explicit opt-in that the
+  // server only honours when the host authorized it; the server reports the scope it used (payload.scope).
+  const url = "/" + path + (scope === "combined" ? (path.includes("?") ? "&" : "?") + "scope=combined" : "");
+  const [s, setS] = useState(() => lastPayload.has(url)
+    ? { phase: "done", data: lastPayload.get(url), error: null, scope }
+    : { phase: "loading", data: null, error: null, scope });
   useEffect(() => {
     let live = true;
+    const keep = (data) => {
+      // The host's active profile changed under this window: nothing remembered for the old one may be painted again.
+      const who = (d) => (d && d.scope ? (d.scope.mode || "") + ":" + (d.scope.profile || "") : null);
+      const prev = lastPayload.get(url);
+      if (prev && who(data) !== null && who(prev) !== null && who(prev) !== who(data)) lastPayload.clear();
+      lastPayload.delete(url);
+      lastPayload.set(url, data);
+      if (lastPayload.size > LAST_MAX) lastPayload.delete(lastPayload.keys().next().value);
+      if (live) setS({ phase: "done", data, error: null, scope });
+    };
+    const fail = (e) => live && setS((p) => ({ phase: "failed", data: p.data, error: String((e && e.message) || e), scope }));  // keeps `data` (stale)
     // A scope change (this profile <-> combined) drops the old report instead of showing it under the new label.
-    setS((p) => ({ phase: "loading", data: p.scope === scope ? p.data : null, error: null, scope }));
-    // No profile and no all=1: the server answers for this host's active profile. Combined is an explicit opt-in that the
-    // server only honours when the host authorized it; the server reports the scope it used (payload.scope).
-    rest("/" + path + (scope === "combined" ? (path.includes("?") ? "&" : "?") + "scope=combined" : ""))
-      .then((data) => live && setS({ phase: "done", data, error: null, scope }))  // a failed refresh keeps `data` (stale) and sets phase "failed"
-      .catch((e) => live && setS((p) => ({ phase: "failed", data: p.data, error: String((e && e.message) || e), scope })));
+    // A switch shows only what was remembered for the new scope's own URL, or nothing.
+    setS((p) => ({ phase: "loading", data: (p.scope === scope && p.data) || lastPayload.get(url) || null, error: null, scope }));
+    // The Refresh button asks for fresh data (refresh=1). Otherwise the server may answer at once with a payload it
+    // computed earlier, marked `data_age_s`, while it recomputes in the background: show that, then ask again with
+    // refresh=1, which joins the server's running recomputation (no second computation) and returns its result.
+    rest(nonce > 0 ? withParam(url, "refresh=1") : url)
+      .then((data) => {
+        keep(data);
+        if (live && data && typeof data.data_age_s === "number") return rest(withParam(url, "refresh=1")).then(keep);
+      })
+      .catch(fail);
     return () => { live = false; };
-  }, [path, nonce, scope]);
+  }, [url, nonce, scope]);
   return s;
 }
 

@@ -93,4 +93,20 @@ def test_pages_stay_in_the_active_profile_unless_the_user_picks_combined(path):
     code = re.sub(r"//[^\n]*", "", src)
     assert "all=1" not in code and "profile=" not in code
     assert src.count('"scope=combined"') == 1 and "combined_available" in src and "Profiles to include" in src
-    assert "p.scope === scope ? p.data : null" in src
+    # On a scope switch the previous scope's report is never kept: only the new scope's own remembered payload (keyed
+    # by its URL, which carries scope=combined) or nothing.
+    assert "(p.scope === scope && p.data) || lastPayload.get(url) || null" in src
+    assert re.search(r'const url = "/" \+ path \+ \(scope === "combined"', src)
+
+
+@pytest.mark.parametrize("path", ["desktop/plugin.js", "dashboard/dist/index.js"])
+def test_revisits_paint_remembered_data_and_revalidate_without_persisting_it(path):
+    """Reopening paints the last payload from memory (never storage), a stale server answer (data_age_s) is followed
+    by one refresh=1 request that joins the server's recomputation, the Refresh button asks for refresh=1, and a
+    response for another profile drops everything remembered."""
+    src = (REPO / path).read_text(encoding="utf-8")
+    code = re.sub(r"//[^\n]*", "", src)
+    assert "localStorage" not in code and "sessionStorage" not in code and "indexedDB" not in code
+    assert "const lastPayload = new Map()" in code and "LAST_MAX" in code
+    assert 'typeof data.data_age_s === "number"' in code and code.count('"refresh=1"') == 2
+    assert "lastPayload.clear()" in code
