@@ -123,3 +123,12 @@ def test_xml_noncharacters_are_removed_and_env_is_trimmed():
 def test_real_command_is_in_desc_even_with_display_text():
     svg = r.render([step("print(1)")], ['tokenscope profile'])
     assert '-c' in svg.split('<desc>')[1].split('</desc>')[0]
+
+
+def test_bars_are_rectangles_not_shade_glyphs():
+    """Shade glyphs render as tall speckled light boxes on some platforms; bars must be drawn as rects."""
+    svg = r.build([('c', ['  a   ▓▓░░  50%', 'plain'])], 40, 5, 't', 1, 1)
+    ET.fromstring(svg)
+    assert not any(ch in svg for ch in '█▓▒░')
+    body = svg.split('<g class="o0">')[1]
+    assert body.count('<rect') == 4 and '>a   <' in body and '>50%<' in body and '>plain<' in body

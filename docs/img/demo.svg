@@ -22,45 +22,124 @@ text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',mo
 <text x="16" y="56"><tspan class="p">$ </tspan><tspan class="c">tokenscope demo --out demo --days 5</tspan></text>
 <rect class="t0" x="31.6" y="43" width="812" height="19" fill="#011627"/>
 <g class="o0">
-<text x="16" y="73">tokenscope demo: wrote synthetic data to ./demo: 20 sessions, 702 calls, 10 outcomes (seed 7, 5 day…</text>
-<text x="16" y="90">try: tokenscope profile --home ./demo</text>
+<text x="16.0" y="73">tokenscope demo: wrote synthetic data to ./demo: 20 sessions, 702 calls, 10 outcomes (seed 7, 5 day…</text>
+<text x="16.0" y="90">try: tokenscope profile --home ./demo</text>
 </g></g>
 <g class="f f1">
 <text x="16" y="56"><tspan class="p">$ </tspan><tspan class="c">tokenscope profile --home demo --days 5000</tspan></text>
 <rect class="t1" x="31.6" y="43" width="812" height="19" fill="#011627"/>
 <g class="o1">
-<text x="16" y="73">tokenscope profile: last 5000d, 702 calls, 20 sessions, profiles coder, default, reviewer</text>
-<text x="16" y="90">weighted units: proxy, not billing; total 11,753,531 (3 calls with unknown usage left out)</text>
-<text x="16" y="107"></text>
-<text x="16" y="124">WHERE THE CONTEXT WENT (tokens: input 34,943,517 + output 928,802; cache reads = 90.9% of input)</text>
-<text x="16" y="141">  cache reads  (re-read history)     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░  88.5%     31,763,352</text>
-<text x="16" y="158">  cache writes (rebuilt/new context) ▓▓░░░░░░░░░░░░░░░░░░   8.4%      3,012,084</text>
-<text x="16" y="175">  uncached input                     ░░░░░░░░░░░░░░░░░░░░   0.5%        168,081</text>
-<text x="16" y="192">  output                             ▓░░░░░░░░░░░░░░░░░░░   2.6%        928,802</text>
-<text x="16" y="209">  unknown usage: 3 calls counted, not summed</text>
-<text x="16" y="226"></text>
-<text x="16" y="243">TOP CONTEXT CONSUMERS (est. re-read tokens = result tokens x later turns; chars/4)</text>
-<text x="16" y="260">  mcp:docs                 calls    15  result~    491,681  reread~   16,394,971  largest~41,881</text>
-<text x="16" y="277">  read_file                calls   344  result~    658,875  reread~   13,441,875  largest~3,750</text>
-<text x="16" y="294">  terminal                 calls   293  result~    229,422  reread~    4,440,577  largest~1,492</text>
-<text x="16" y="311">  mcp:issues               calls    77  result~    121,711  reread~    2,694,189  largest~2,469</text>
-<text x="16" y="328">  search_files             calls   111  result~    122,979  reread~    2,475,564  largest~1,985</text>
-<text x="16" y="345">  upper bound for 897 of 897 results (no compression boundary found after them)</text>
-<text x="16" y="362"></text>
-<text x="16" y="379">REPEATED FILE READS: 77 (files re-read; extra-read tokens 425,875); worst invoice.py x20</text>
-<text x="16" y="396">  fix: re-use earlier read / grep the needed lines instead of re-reading</text>
-<text x="16" y="413">EXPENSIVE TOOL OUTPUTS: 15 (results over 20K tokens; tokens 491,681); worst mcp:docs</text>
-<text x="16" y="430">  fix: limit/paginate output (head, grep, offsets) before it enters context</text>
-<text x="16" y="447">IDLE CACHE REBUILDS: 15 (rebuilds after idle &gt;5min; cache-write tokens 1,278,610); worst 5-60min</text>
-<text x="16" y="464">  fix: hand off / batch work so the session does not sit idle past the cache lifetime</text>
-<text x="16" y="481"></text>
-<text x="16" y="498">INEFFICIENT SESSIONS (7 flagged; by weighted units, proxy)</text>
-<text x="16" y="515">  dfa1fc25 coder      calls   35  peak  142,521  weighted   1,064,396  rebuilds 3  context &gt; 120K, …</text>
-<text x="16" y="532">  6a6b0902 coder      calls   33  peak  139,472  weighted     920,244  rebuilds 2  context &gt; 120K, …</text>
-<text x="16" y="549">  82c35fa4 coder      calls   36  peak  134,975  weighted     819,022  rebuilds 1  context &gt; 120K, …</text>
-<text x="16" y="566">  f237f9ef default    calls   30  peak   90,123  weighted     622,399  rebuilds 3  3 idle rebuilds</text>
-<text x="16" y="583">  81627819 reviewer   calls   25  peak  101,261  weighted     588,693  rebuilds 2  2 idle rebuilds</text>
-<text x="16" y="600"></text>
-<text x="16" y="617">... (5 more lines)</text>
+<text x="16.0" y="73">tokenscope profile: last 5000d, 702 calls, 20 sessions, profiles coder, default, reviewer</text>
+<text x="16.0" y="90">weighted units: proxy, not billing; total 11,753,531 (3 calls with unknown usage left out)</text>
+<text x="16.0" y="124">WHERE THE CONTEXT WENT (tokens: input 34,943,517 + output 928,802; cache reads = 90.9% of input)</text>
+<text x="31.6" y="141">cache reads  (re-read history)     </text>
+<rect x="304.6" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="312.4" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="320.2" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="328.0" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="335.8" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="343.6" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="351.4" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="359.2" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="367.0" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="374.8" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="382.6" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="390.4" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="398.2" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="406.0" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="413.8" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="421.6" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="429.4" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="437.2" y="131.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="445.0" y="131.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="452.8" y="131.5" width="8.1" height="8" fill="#1d3b53"/>
+<text x="476.2" y="141">88.5%     31,763,352</text>
+<text x="31.6" y="158">cache writes (rebuilt/new context) </text>
+<rect x="304.6" y="148.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="312.4" y="148.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="320.2" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="328.0" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="335.8" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="343.6" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="351.4" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="359.2" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="367.0" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="374.8" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="382.6" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="390.4" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="398.2" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="406.0" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="413.8" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="421.6" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="429.4" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="437.2" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="445.0" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="452.8" y="148.5" width="8.1" height="8" fill="#1d3b53"/>
+<text x="484.0" y="158">8.4%      3,012,084</text>
+<text x="31.6" y="175">uncached input                     </text>
+<rect x="304.6" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="312.4" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="320.2" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="328.0" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="335.8" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="343.6" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="351.4" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="359.2" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="367.0" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="374.8" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="382.6" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="390.4" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="398.2" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="406.0" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="413.8" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="421.6" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="429.4" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="437.2" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="445.0" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="452.8" y="165.5" width="8.1" height="8" fill="#1d3b53"/>
+<text x="484.0" y="175">0.5%        168,081</text>
+<text x="31.6" y="192">output                             </text>
+<rect x="304.6" y="182.5" width="8.1" height="8" fill="#7fdbca"/>
+<rect x="312.4" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="320.2" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="328.0" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="335.8" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="343.6" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="351.4" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="359.2" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="367.0" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="374.8" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="382.6" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="390.4" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="398.2" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="406.0" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="413.8" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="421.6" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="429.4" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="437.2" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="445.0" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<rect x="452.8" y="182.5" width="8.1" height="8" fill="#1d3b53"/>
+<text x="484.0" y="192">2.6%        928,802</text>
+<text x="31.6" y="209">unknown usage: 3 calls counted, not summed</text>
+<text x="16.0" y="243">TOP CONTEXT CONSUMERS (est. re-read tokens = result tokens x later turns; chars/4)</text>
+<text x="31.6" y="260">mcp:docs                 calls    15  result~    491,681  reread~   16,394,971  largest~41,881</text>
+<text x="31.6" y="277">read_file                calls   344  result~    658,875  reread~   13,441,875  largest~3,750</text>
+<text x="31.6" y="294">terminal                 calls   293  result~    229,422  reread~    4,440,577  largest~1,492</text>
+<text x="31.6" y="311">mcp:issues               calls    77  result~    121,711  reread~    2,694,189  largest~2,469</text>
+<text x="31.6" y="328">search_files             calls   111  result~    122,979  reread~    2,475,564  largest~1,985</text>
+<text x="31.6" y="345">upper bound for 897 of 897 results (no compression boundary found after them)</text>
+<text x="16.0" y="379">REPEATED FILE READS: 77 (files re-read; extra-read tokens 425,875); worst invoice.py x20</text>
+<text x="31.6" y="396">fix: re-use earlier read / grep the needed lines instead of re-reading</text>
+<text x="16.0" y="413">EXPENSIVE TOOL OUTPUTS: 15 (results over 20K tokens; tokens 491,681); worst mcp:docs</text>
+<text x="31.6" y="430">fix: limit/paginate output (head, grep, offsets) before it enters context</text>
+<text x="16.0" y="447">IDLE CACHE REBUILDS: 15 (rebuilds after idle &gt;5min; cache-write tokens 1,278,610); worst 5-60min</text>
+<text x="31.6" y="464">fix: hand off / batch work so the session does not sit idle past the cache lifetime</text>
+<text x="16.0" y="498">INEFFICIENT SESSIONS (7 flagged; by weighted units, proxy)</text>
+<text x="31.6" y="515">dfa1fc25 coder      calls   35  peak  142,521  weighted   1,064,396  rebuilds 3  context &gt; 120K, …</text>
+<text x="31.6" y="532">6a6b0902 coder      calls   33  peak  139,472  weighted     920,244  rebuilds 2  context &gt; 120K, …</text>
+<text x="31.6" y="549">82c35fa4 coder      calls   36  peak  134,975  weighted     819,022  rebuilds 1  context &gt; 120K, …</text>
+<text x="31.6" y="566">f237f9ef default    calls   30  peak   90,123  weighted     622,399  rebuilds 3  3 idle rebuilds</text>
+<text x="31.6" y="583">81627819 reviewer   calls   25  peak  101,261  weighted     588,693  rebuilds 2  2 idle rebuilds</text>
+<text x="16.0" y="617">... (5 more lines)</text>
 </g></g>
 </svg>
