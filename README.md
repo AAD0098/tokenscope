@@ -56,7 +56,7 @@ Pick the line that matches you. Everything runs on your machine with the Python 
 
 The Python distribution is named **`tokenscope-ai`**, because `tokenscope` on PyPI is an unrelated project. The command, the import (`import tokenscope`) and the Hermes plugin are all `tokenscope`.
 
-> **Not on PyPI yet.** Publishing `tokenscope-ai` to PyPI is waiting on approval of the publisher's name there, so `pip install tokenscope-ai` does not work today. Install from the GitHub tag as shown above. This note comes out once the package is live.
+> **Not on PyPI yet.** Publishing `tokenscope-ai` to PyPI is still waiting on approval there, so `pip install tokenscope-ai` is not an official install route yet. Install from the GitHub tag as shown above, and do not install a `tokenscope-ai` from PyPI until this note is removed. It comes out once the package is live.
 
 **Try it in a minute, without any agent installed:**
 
