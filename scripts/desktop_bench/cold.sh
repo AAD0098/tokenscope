@@ -5,6 +5,8 @@
 #      TS_SCRATCH=<scratch dir>   TS_NOW=<epoch the window ends at; default: newest message in the snapshot>
 set -e
 here=$(cd "$(dirname "$0")" && (pwd -W 2>/dev/null || pwd))  # a native path: Windows Python cannot open /c/...
+[[ ${2:-} =~ ^[A-Za-z0-9._-]+$ && $2 != *..* ]] || { echo "LABEL must match [A-Za-z0-9._-]+ (it names a dir that is rm -rf'd)" >&2; exit 2; }
+[[ ${3:-7} =~ ^[0-9]+$ ]] || { echo "days must be an integer" >&2; exit 2; }
 src=${TS_SNAPSHOT:?set TS_SNAPSHOT}/state.db
 dst=${TS_SCRATCH:?set TS_SCRATCH}/cold_$2
 days=${3:-7}
