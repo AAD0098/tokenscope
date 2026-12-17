@@ -331,6 +331,13 @@ def _positive_int(text):
     return int(value)
 
 
+def _days_arg(text):
+    value = _positive_int(text)
+    if value > 90:
+        raise argparse.ArgumentTypeError('must be an integer 1-90')
+    return value
+
+
 def _port(text):
     if not (text.isascii() and text.isdigit() and int(text) <= 65535):
         raise argparse.ArgumentTypeError('must be an integer 0-65535')
@@ -813,6 +820,11 @@ def build_parser():
     cx.add_argument('--full', action='store_true', help='ignore the checkpoint and re-read every file')
     cx.add_argument('--json', action='store_true', help='print the counts and plan windows as JSON')
     cx.add_argument('--home', type=Path, help=home_help)
+    wd = commands.add_parser('dashboard', help='local web dashboard over every ledger (loopback only, read-only; Ctrl-C stops)')
+    wd.add_argument('--port', type=_port, default=0, metavar='PORT', help='default 0: a free port')
+    wd.add_argument('--no-open', action='store_true', help='print the URL and do not open a browser')
+    wd.add_argument('--days', type=_days_arg, default=7, help='day range the page opens with, 1-90 (default 7)')
+    wd.add_argument('--home', type=Path, help=home_help)
     pc = commands.add_parser('pilot-check', help='compare recorded Hermes sessions with ledger coverage')
     pc.add_argument('--state-db', type=Path, required=True)
     pc.add_argument('--ledger', type=Path, action='append', required=True,
@@ -855,6 +867,10 @@ def main(argv=None):
         from . import demo, profile
 
         return {'profile': profile, 'demo': demo}[args.command].run(args)
+    if args.command == 'dashboard':
+        from . import webdash
+
+        return webdash.run(args)
     if args.command == 'record':
         return _record(args)
     if args.command == 'eval':

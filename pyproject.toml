@@ -41,6 +41,10 @@ tokenscope = "tokenscope.cli:main"
 [tool.setuptools.packages.find]
 include = ["tokenscope*"]
 
+# The standalone dashboard page (tokenscope dashboard) is plain static files next to the code.
+[tool.setuptools.package-data]
+tokenscope = ["web/*"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py311"

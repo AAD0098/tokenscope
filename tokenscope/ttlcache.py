@@ -196,6 +196,12 @@ class TTLCache:
             self._drop(next(iter(self._data)), 'evictions')
 
     # ---- maintenance / diagnostics ------------------------------------------------------------------------------
+    def invalidate(self, key):
+        """Forget one stored value (a running computation for it finishes and stores normally)."""
+        with self._guard:
+            if key in self._data:
+                self._drop(key, None)
+
     def clear(self):
         """Drop every stored value (running computations finish and store normally)."""
         with self._guard:

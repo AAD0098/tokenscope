@@ -103,6 +103,7 @@ To find the SHA of the current release: `git ls-remote https://github.com/bdaly3
 ### Turn on the tabs
 
 - **Dashboard:** run `hermes dashboard` and open the **TokenScope** tab.
+- **Standalone dashboard (no Hermes needed):** run `tokenscope dashboard`. It serves one local page, on `127.0.0.1` only, over every ledger: Hermes profiles, Claude Code, Codex and SDK agents. Read-only, with a per-run token in the URL. See [docs/dashboard-standalone.md](docs/dashboard-standalone.md).
 - **Desktop app:** open **Capabilities → Plugins**, find **TokenScope** and switch it on if it is off. The change takes effect immediately.
 
 ### Update and remove

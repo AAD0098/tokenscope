@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>TokenScope dashboard</title>
+<link rel="stylesheet" href="/static/app.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#sec-look">Skip to findings</a>
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><span class="name">tokenscope</span><span class="where">127.0.0.1 &middot; read-only &middot; local</span></div>
+  <div class="controls" role="toolbar" aria-label="Scope">
+    <div class="seg" id="sources" role="group" aria-label="Source"><span class="seg-skel"></span></div>
+    <div class="seg" id="days" role="group" aria-label="Day range"></div>
+    <button type="button" class="btn" id="refresh">Refresh</button>
+    <span class="age" id="age" role="status"></span>
+  </div>
+</header>
+
+<main id="main">
+  <noscript><p class="notice">The dashboard needs JavaScript. Nothing is loaded from other sites.</p></noscript>
+  <div id="onboarding" hidden></div>
+
+  <section class="panel look" id="sec-look" aria-labelledby="h-look" aria-busy="true">
+    <div class="ph"><h2 id="h-look">What to look at</h2><span class="meta" id="look-meta"></span></div>
+    <div class="body"></div>
+  </section>
+
+  <section class="stats" id="sec-head" aria-label="Headline numbers" aria-busy="true"></section>
+
+  <div class="grid">
+    <section class="panel c7" id="sec-usage" aria-labelledby="h-usage" aria-busy="true">
+      <div class="ph"><h2 id="h-usage">Where the usage went</h2><span class="meta" id="usage-meta"></span></div>
+      <div class="body"></div>
+    </section>
+    <section class="panel c5" id="sec-trend" aria-labelledby="h-trend" aria-busy="true">
+      <div class="ph"><h2 id="h-trend">Weighted units per day</h2><span class="meta">UTC days &middot; proxy, not billing</span></div>
+      <div class="body"></div>
+    </section>
+    <section class="panel c12" id="sec-sessions" aria-labelledby="h-sessions" aria-busy="true">
+      <div class="ph"><h2 id="h-sessions">Heaviest sessions</h2><span class="meta" id="sessions-meta"></span></div>
+      <div class="body"></div>
+    </section>
+    <section class="panel c6" id="sec-context" aria-labelledby="h-context" aria-busy="true">
+      <div class="ph"><h2 id="h-context">Context and cache</h2><span class="meta">measured from the ledger</span></div>
+      <div class="body"></div>
+    </section>
+    <section class="panel c6" id="sec-anoms" aria-labelledby="h-anoms" aria-busy="true">
+      <div class="ph"><h2 id="h-anoms">Unusual days and sessions</h2><span class="meta">against your own baseline</span></div>
+      <div class="body"></div>
+    </section>
+  </div>
+</main>
+<footer class="foot">
+  <p>Weighted units are a proxy, not billing: no dollar figures and no savings are claimed. <span class="tag m"><i></i>measured</span> counts come from the ledger as the provider reported them; <span class="tag e"><i></i>estimate</span> values are derived (for example tool-result tokens are characters / 4). Nothing here contains prompts, replies, file paths or raw session ids.</p>
+</footer>
+</body>
+</html>
