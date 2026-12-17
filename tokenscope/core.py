@@ -18,9 +18,8 @@ HOOKS = ('post_api_request', 'api_request_error', 'post_auxiliary_call')
 #   1  baseline: requests, task_bindings, observer_health
 #   2  receipt-time retention: request_receipts, its index, ledger_retention
 #   3  cache_fingerprints (with its later columns and expiry index) and request_timing
-#   4  requests_started: an index on requests(started_at)
 # A ledger from before versioning reads 0; its real tables decide where it stands (_inferred_version).
-LEDGER_SCHEMA_VERSION = 4
+LEDGER_SCHEMA_VERSION = 3
 # Per-step DDL, frozen once released (see UPGRADE_STEPS); SCHEMA is composed from it, so SCHEMA cannot be edited
 # without editing a released step.
 SCHEMA_V1 = '''
@@ -63,11 +62,14 @@ REQUEST_TIMING = '''CREATE TABLE IF NOT EXISTS request_timing (
     event_id TEXT PRIMARY KEY, first_chunk_at REAL, finish_reason TEXT
 ) WITHOUT ROWID'''
 # Every report reads a date window (`started_at >= ?`) and the context view reads the latest call (ORDER BY started_at
-# DESC LIMIT 1). Without this index each was a scan and sort of the whole ledger: 1.4 s for the latest call on a
-# 650k-row ledger, 0.1 ms with it. Cost: about 8% more ledger bytes, one B-tree insert per row (rows arrive in time
-# order, so it appends), and a one-time build when an older ledger is opened for writing (0.5 s at 650k rows, on the
-# observer's writer thread, never the hook).
+# DESC LIMIT 1). Without this index each is a scan (and sort) of the whole ledger: 0.22 s for the latest call on a
+# 650k-row ledger, under 0.1 ms with it. Cost: about 8.5% more ledger bytes, one B-tree append per row (rows arrive
+# in time order) and a one-time build (0.5 s at 650k rows, on the observer's writer thread, never the hook).
+# Not a numbered schema step: it changes no row or column, every reader is correct with or without it (SQLite plans
+# either way), and a version bump would make an older tokenscope refuse the ledger. It is built only when the disk
+# budget admits it (ensure_request_index), so it never pushes a full ledger past TOKENSCOPE_MAX_BYTES.
 REQUEST_INDEX = 'CREATE INDEX IF NOT EXISTS requests_started ON requests(started_at)'
+REQUEST_INDEX_BYTES_PER_ROW = 48  # measured ~42 (8-byte REAL key + rowid + cell overhead); rounded up
 
 
 class Request(tuple):
@@ -291,10 +293,26 @@ def connect_writer(db_path, *, max_bytes=None, retention_seconds=None):
             # it without the table, as before it existed: request rows still land, housekeeping skips the table
             # (maintain() checks for it), a fingerprint write fails into its own counters, and the next open
             # tries again.
+        ensure_request_index(db, path, max_bytes)
         return db
     except BaseException:
         db.close()
         raise
+
+
+def ensure_request_index(db, path, max_bytes):
+    """Build requests_started if it is missing and the disk budget admits it. Fail soft: a busy, full or failing
+    ledger is left without it (reads scan, as before it existed) and the next writer open tries again."""
+    try:
+        if _has_table(db, 'requests_started'):
+            return True
+        rows = db.execute('SELECT count(*) FROM requests').fetchone()[0]
+        with writer_transaction(db):
+            admit(db, path, max_bytes, reserve=rows * REQUEST_INDEX_BYTES_PER_ROW)
+            db.execute(REQUEST_INDEX)
+        return True
+    except sqlite3.Error:  # LedgerFull is an sqlite3.DatabaseError
+        return False
 
 
 def _busy_error(error):
@@ -331,13 +349,9 @@ def _step_fingerprints(db, retention_seconds):
     _migrate_fingerprints(db)  # looked up at call time, so a test can swap it
 
 
-def _step_request_index(db, retention_seconds):
-    db.execute(REQUEST_INDEX)
-
-
 # Ordered and idempotent: each step is safe to run on a ledger that already has its tables. Never edit a released
 # step or its DDL constant: add a new numbered step instead, or ledgers upgraded earlier and later will differ.
-UPGRADE_STEPS = ((1, _step_baseline), (2, _step_retention), (3, _step_fingerprints), (4, _step_request_index))
+UPGRADE_STEPS = ((1, _step_baseline), (2, _step_retention), (3, _step_fingerprints))
 
 
 def _inferred_version(db):
