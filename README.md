@@ -56,7 +56,7 @@ Pick the line that matches you. Everything runs on your machine with the Python 
 
 The Python distribution is named **`tokenscope-ai`**, because `tokenscope` on PyPI is an unrelated project. The command, the import (`import tokenscope`) and the Hermes plugin are all `tokenscope`.
 
-> **Not on PyPI yet.** Publishing `tokenscope-ai` to PyPI is still waiting on approval there, so `pip install tokenscope-ai` is not an official install route yet. Install from the GitHub tag as shown above, and do not install a `tokenscope-ai` from PyPI until this note is removed. It comes out once the package is live.
+**On PyPI:** `tokenscope-ai` is published at <https://pypi.org/project/tokenscope-ai/>, so `uv tool install tokenscope-ai` (or `pipx install tokenscope-ai`, or `pip install tokenscope-ai`) installs the same `tokenscope` CLI as the GitHub tag. Only the Hermes plugin needs the `hermes plugins install` line above.
 
 **Try it in a minute, without any agent installed:**
 

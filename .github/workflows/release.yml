@@ -351,7 +351,7 @@ jobs:
               && python3 - <<'EOF' && exit 0
           import hashlib, json, pathlib, sys
           files = {f['filename']: f['digests']['sha256'] for f in json.load(open('index.json')).get('urls', [])}
-          for path in sorted(pathlib.Path('upload').iterdir()):
+          for path in sorted(p for p in pathlib.Path('upload').iterdir() if p.name.endswith(('.whl', '.tar.gz'))):
               if files.get(path.name) != hashlib.sha256(path.read_bytes()).hexdigest():
                   print(f'{path.name}: not (yet) identical on the index'); sys.exit(1)
               print(f'{path.name}: identical on the index')
