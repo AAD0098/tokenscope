@@ -18,8 +18,9 @@ HOOKS = ('post_api_request', 'api_request_error', 'post_auxiliary_call')
 #   1  baseline: requests, task_bindings, observer_health
 #   2  receipt-time retention: request_receipts, its index, ledger_retention
 #   3  cache_fingerprints (with its later columns and expiry index) and request_timing
+#   4  requests_started: an index on requests(started_at)
 # A ledger from before versioning reads 0; its real tables decide where it stands (_inferred_version).
-LEDGER_SCHEMA_VERSION = 3
+LEDGER_SCHEMA_VERSION = 4
 # Per-step DDL, frozen once released (see UPGRADE_STEPS); SCHEMA is composed from it, so SCHEMA cannot be edited
 # without editing a released step.
 SCHEMA_V1 = '''
@@ -61,6 +62,12 @@ FINGERPRINT_INSERT = (f"INSERT OR REPLACE INTO cache_fingerprints ({', '.join(FI
 REQUEST_TIMING = '''CREATE TABLE IF NOT EXISTS request_timing (
     event_id TEXT PRIMARY KEY, first_chunk_at REAL, finish_reason TEXT
 ) WITHOUT ROWID'''
+# Every report reads a date window (`started_at >= ?`) and the context view reads the latest call (ORDER BY started_at
+# DESC LIMIT 1). Without this index each was a scan and sort of the whole ledger: 1.4 s for the latest call on a
+# 650k-row ledger, 0.1 ms with it. Cost: about 8% more ledger bytes, one B-tree insert per row (rows arrive in time
+# order, so it appends), and a one-time build when an older ledger is opened for writing (0.5 s at 650k rows, on the
+# observer's writer thread, never the hook).
+REQUEST_INDEX = 'CREATE INDEX IF NOT EXISTS requests_started ON requests(started_at)'
 
 
 class Request(tuple):
@@ -324,9 +331,13 @@ def _step_fingerprints(db, retention_seconds):
     _migrate_fingerprints(db)  # looked up at call time, so a test can swap it
 
 
+def _step_request_index(db, retention_seconds):
+    db.execute(REQUEST_INDEX)
+
+
 # Ordered and idempotent: each step is safe to run on a ledger that already has its tables. Never edit a released
 # step or its DDL constant: add a new numbered step instead, or ledgers upgraded earlier and later will differ.
-UPGRADE_STEPS = ((1, _step_baseline), (2, _step_retention), (3, _step_fingerprints))
+UPGRADE_STEPS = ((1, _step_baseline), (2, _step_retention), (3, _step_fingerprints), (4, _step_request_index))
 
 
 def _inferred_version(db):

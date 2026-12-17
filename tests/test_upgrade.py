@@ -231,8 +231,8 @@ CREATE TABLE IF NOT EXISTS request_timing (event_id TEXT PRIMARY KEY, first_chun
 '''
 FROZEN = [SCHEMA_BASELINE, SCHEMA_RETENTION, SCHEMA_CACHE_FINGERPRINTS, SCHEMA_FINGERPRINTS_TIMING]
 FROZEN_IDS = ['baseline', 'retention', 'draft-fingerprints', 'fingerprints-timing']
-# The steps an unversioned ledger of each schema is missing (core.UPGRADE_STEPS numbers).
-STEPS_NEEDED = [[2, 3], [3], [3], []]
+# The steps an unversioned ledger of each schema is missing (core.UPGRADE_STEPS numbers). None had requests_started.
+STEPS_NEEDED = [[2, 3, 4], [3, 4], [3, 4], [4]]
 
 
 def _version(path):
@@ -263,6 +263,7 @@ def test_every_frozen_schema_upgrades_to_current_and_is_stamped(tmp_path, monkey
         assert tuple(r[1] for r in db.execute('PRAGMA table_info(cache_fingerprints)')) == core.FINGERPRINT_COLUMNS
         assert core._has_table(db, 'request_timing') and core._has_table(db, 'cache_fingerprints_expiry')
         assert db.execute('SELECT count(*) FROM ledger_retention').fetchone()[0] == 1
+        assert core._has_table(db, 'requests_started')
 
 
 def test_fresh_ledger_is_created_at_the_current_version_and_reopen_is_a_noop(tmp_path, monkeypatch):
@@ -270,7 +271,7 @@ def test_fresh_ledger_is_created_at_the_current_version_and_reopen_is_a_noop(tmp
     ran = _count_steps(monkeypatch)
     core.connect_writer(path).close()
     assert _version(path) == core.LEDGER_SCHEMA_VERSION == max(n for n, _ in core.UPGRADE_STEPS)
-    assert ran == [1, 2, 3]
+    assert ran == [1, 2, 3, 4]
     ran.clear()
     before = path.read_bytes()
     core.connect_writer(path).close()
@@ -292,7 +293,7 @@ def test_a_second_opener_arriving_mid_upgrade_applies_no_step_twice(tmp_path, mo
         return real(db)
     monkeypatch.setattr(core, 'writer_transaction', racing)
     core.connect_writer(path).close()
-    assert raced and ran == [2, 3]  # each once, by the rival
+    assert raced and ran == [2, 3, 4]  # each once, by the rival
     assert _version(path) == core.LEDGER_SCHEMA_VERSION
     with core.reader(path) as db:
         assert db.execute('SELECT count(*) FROM ledger_retention').fetchone()[0] == 1
@@ -359,3 +360,23 @@ def test_cachebust_off_on_a_newer_ledger_says_to_upgrade_not_retention(tmp_path)
     out = cachebust.forget(tmp_path, path, wait_s=0.2)
     assert out['fingerprint_rows_deleted'] is None
     assert 'upgrade tokenscope' in out['fingerprint_rows_note'] and 'retention' not in out['fingerprint_rows_note']
+
+
+def test_v3_ledger_gains_only_the_started_at_index_and_reads_use_it(tmp_path, monkeypatch):
+    """A ledger stamped 3 by 0.8.x (fingerprints + timing, no requests_started): opening it for writing runs step 4
+    only, keeps every row, and the window and latest-call reads are index searches instead of a scan and a sort."""
+    path = tmp_path / 'ledger.sqlite3'
+    _old_ledger(path, SCHEMA_FINGERPRINTS_TIMING, time.time())
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('PRAGMA user_version = 3')
+    before = _snapshot(path)
+    ran = _count_steps(monkeypatch)
+    core.connect_writer(path).close()
+    assert ran == [4] and _version(path) == 4 == core.LEDGER_SCHEMA_VERSION
+    assert _snapshot(path) == before
+    with core.reader(path) as db:
+        plans = [' '.join(r[-1] for r in db.execute('EXPLAIN QUERY PLAN ' + q)) for q in (
+            'SELECT * FROM requests WHERE started_at >= 1100',
+            "SELECT * FROM requests WHERE outcome = 'success' AND kind = 'main' AND session_id IS NOT NULL "
+            'AND started_at IS NOT NULL ORDER BY started_at DESC LIMIT 1')]
+    assert all('USING INDEX requests_started' in p and 'TEMP B-TREE' not in p for p in plans), plans
