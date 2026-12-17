@@ -4,6 +4,8 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-17
+
 ### Added
 - `tokenscope optimise` (alias `optimize`; Hermes: `hermes tokenscope optimise`). One read-only command that answers three questions: what to change in your agent setup, why, and how to verify it. A single bounded snapshot feeds twelve rules (R01–R12) that reuse the existing analyses: tool attribution, repeated reads, profile context and rebuild detection, anomalies, outcomes, counterfactual, budgets and compression experiments.
   - Each finding carries an evidence level (`observed`, `inferred`, `simulated`, `experimentally_verified` or `insufficient_evidence`), a non-additive impact, overlapping findings, risks, a verification plan and its limitations.
@@ -36,6 +38,7 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 - `today`/`week`: when no waste finding exists and one model is 50% or more of weighted use, the suggested action no longer says "route routine work to a cheaper model". Usage share is no evidence for a model change. The line now points to recording outcomes and `tokenscope optimise`.
 
 ### Fixed
+- README demo animation: the `░▒▓` bar characters came out as tall, speckled light boxes that overlapped the line above on several platforms. `scripts/render_terminal_svg.py` now draws them as rectangles on the character grid, with each text run positioned on its own, and `docs/img/demo.svg` is re-rendered (same text).
 - Dashboard and Desktop optimisation reports omit shared outcomes and compression experiments because their stores lack profile ownership. Local CLI optimisation inspects at most 25 recent experiment manifests, including incomplete entries, and reports up to five completed experiments. In those reports the capability line says outcomes are not shown (no profile owner) rather than not recorded, and `optimise.build` refuses a snapshot that already read shared evidence when asked to omit it.
 - Documented that the default context alert also applies to gateway chats and can ask the model to write `LATEST.md` there (README, `docs/context-alert.md`, SECURITY.md). Behaviour is unchanged.
 - Dashboard memory grew without bound: route payloads and single-flight locks were never pruned, and scan locks leaked when a scan was evicted mid-flight (948 + 132 locks after 400 refresh cycles, still growing). One bounded cache (`tokenscope/ttlcache.py`) now holds at most 256 route payloads and 8 scans (2M-cell budget). Flight records exist only while computing, failures are shared with waiters and never cached, and scans are released 5 s after the last route finishes.
@@ -206,7 +209,9 @@ First public, self-installable release.
 
 - Observe-only ledger, reporting CLI, dashboard tab, desktop tab and context alert, validated in a three-day live pilot (2,214 of 2,214 calls captured). Manual-copy install only.
 
-[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.9.0
+[0.8.1]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.8.1
 [0.8.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.8.0
 [0.7.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.7.0
 [0.6.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.6.0

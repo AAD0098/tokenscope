@@ -6,7 +6,7 @@
 # name differs: the import package, the `tokenscope` command, the Hermes plugin name and all storage paths do not.
 [project]
 name = "tokenscope-ai"
-version = "0.8.1"
+version = "0.9.0"
 description = "Local-first profiler for AI agent token usage, context waste and cache behaviour (Hermes Agent, Claude Code, OpenTelemetry)"
 readme = "README.md"
 requires-python = ">=3.11"

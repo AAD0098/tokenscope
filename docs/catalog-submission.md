@@ -15,7 +15,7 @@ Expected: `Validation passed.` with one warning:
 
 ## Entry
 
-`<sha>` is the full commit of the `v0.8.1` tag (`git rev-parse v0.8.1^{commit}`); the screenshot URLs use the same SHA, so they show the pinned release.
+`<sha>` is the full commit of the `v0.9.0` tag (`git rev-parse v0.9.0^{commit}`); the screenshot URLs use the same SHA, so they show the pinned release.
 
 ```yaml
 name: tokenscope
@@ -53,7 +53,7 @@ maintainer: bdaly3412
 tier: community
 category: tools
 requires_hermes: ">=1.0.0"
-version: "0.8.1"
+version: "0.9.0"
 docs_url: https://github.com/bdaly3412/tokenscope#readme
 readme: true
 screenshots:

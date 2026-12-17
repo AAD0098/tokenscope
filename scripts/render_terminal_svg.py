@@ -134,6 +134,30 @@ def fit_line(line: str, cols: int) -> str:
     return line if len(line) <= cols else line[: max(cols - 1, 0)] + "…"
 
 
+BLOCKS = re.compile(r"[█▓▒░]+")
+# Shade glyphs fall back to different fonts per platform: they come out as tall, speckled light boxes that overlap
+# the line above. Bars are drawn as rectangles on the character grid instead; each text run gets its own x so a
+# font with a different advance width cannot shift the text against the bars.
+BLOCK_FILL = {"█": "#7fdbca", "▓": "#7fdbca", "▒": "#3a6f7a", "░": "#1d3b53"}
+
+
+def line_svg(line: str, y: float, x0: float = PAD) -> list[str]:
+    """SVG elements for one output line: text runs plus rectangles for any block/shade characters."""
+    out, pos = [], 0
+    for m in [*BLOCKS.finditer(line), None]:
+        end = m.start() if m else len(line)
+        seg = line[pos:end]
+        if seg.strip():
+            lead = len(seg) - len(seg.lstrip(" "))
+            out.append(f'<text x="{x0 + (pos + lead) * CHAR_W:.1f}" y="{y}">{html.escape(clean(seg[lead:]))}</text>')
+        if m:
+            for k, ch in enumerate(m.group()):  # one rect per character: full cells with a thin seam hidden by overlap
+                out.append(f'<rect x="{x0 + (m.start() + k) * CHAR_W:.1f}" y="{y - 9.5}" width="{CHAR_W + 0.3:.1f}" '
+                           f'height="8" fill="{BLOCK_FILL[ch]}"/>')
+            pos = m.end()
+    return out
+
+
 def build(frames: list[tuple[str, list[str]]], cols: int, rows: int, title: str, type_s: float, hold_s: float,
           desc: str = "") -> str:
     width = int(cols * CHAR_W + 2 * PAD)
@@ -190,7 +214,7 @@ def build(frames: list[tuple[str, list[str]]], cols: int, rows: int, title: str,
                      f'height="{LINE_H + 2}" fill="#011627"/>')
         parts.append(f'<g class="o{i}">')
         for j, line in enumerate(lines[: rows - 1]):
-            parts.append(f'<text x="{PAD}" y="{y + (j + 1) * LINE_H}">{esc(fit_line(line, cols))}</text>')
+            parts += line_svg(fit_line(line, cols), y + (j + 1) * LINE_H)
         parts.append("</g></g>")
     parts.append("</svg>")
     return "\n".join(parts) + "\n"
