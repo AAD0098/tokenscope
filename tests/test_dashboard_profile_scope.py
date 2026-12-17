@@ -202,3 +202,10 @@ def test_optimise_omits_unowned_evidence_across_profile_switches_and_cache_hits(
     hits = world.cache_stats()["routes"]["hits"]
     assert check() == alpha
     assert world.cache_stats()["routes"]["hits"] == hits + 1
+
+    # Omitted is not "none recorded"; and a snapshot that already read shared evidence cannot be reused to omit it.
+    held_back = optimise.Snapshot(root, [A], now=NOW, include_shared_evidence=False)
+    assert "no profile owner" in optimise.capabilities(held_back)["hermes"]["verified_outcomes"]
+    with pytest.raises(ValueError):
+        optimise.build(root, [A], now=NOW, snap=optimise.Snapshot(root, [A], now=NOW), include_shared_evidence=False)
+    assert optimise.build(root, [A], now=NOW, snap=held_back, include_shared_evidence=False)["coverage"]["outcomes"]["joined"] == 0

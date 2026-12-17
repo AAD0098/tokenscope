@@ -145,6 +145,7 @@ class Snapshot:
         self.caps = modelcaps.load(self.home)
         self.hcfg = hermesconfig.Reader(self.home)  # allowlisted Hermes settings, read lazily and only when a finding needs one
         self.tasks, self.experiments, self.outcome_note = [], [], None
+        self.shared_evidence = include_shared_evidence  # False: shared outcome/experiment stores deliberately not read
         if include_shared_evidence:
             try:
                 self.tasks = outcomes.load_store(self.home, days, self.now)[0]
@@ -335,7 +336,8 @@ def capabilities(s):
         out[kind] = dict(calls=len(rs), token_usage=level(len(known), len(rs)), cache_accounting=level(len(cache), len(rs)),
                          tool_attribution=tools, delegation=deleg,
                          failed_calls=(('available' if s.failed else 'none recorded (observer hook)') if kind == 'hermes' else 'unavailable'),
-                         verified_outcomes='available' if s.tasks else 'not recorded',
+                         verified_outcomes=('available' if s.tasks else 'not recorded' if getattr(s, 'shared_evidence', True)
+                                            else 'not shown: the shared outcome store has no profile owner'),
                          provider_billing='not established',
                          **lat.get(kind, dict(request_timing='unavailable', pre_generation_delay='unavailable',
                                               decode_throughput='unavailable', total_duration='unavailable', tool_time='unavailable')))
@@ -1815,6 +1817,8 @@ def valid_project(name):
 
 def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None, rules=None, snap=None,
           project=None, scope_sessions=False, *, include_shared_evidence=True):
+    if snap is not None and not include_shared_evidence and getattr(snap, 'shared_evidence', True):
+        raise ValueError('snap was loaded with shared evidence; include_shared_evidence=False needs a snapshot without it')
     s = snap or Snapshot(home, only, days, now, source, claude_dir, multipliers, scope_sessions,
                          include_shared_evidence=include_shared_evidence)
     fs, errors, proj, full = [], [], None, s
