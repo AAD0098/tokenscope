@@ -821,6 +821,16 @@ def build_parser():
     cx.add_argument('--full', action='store_true', help='ignore the checkpoint and re-read every file')
     cx.add_argument('--json', action='store_true', help='print the counts and plan windows as JSON')
     cx.add_argument('--home', type=Path, help=home_help)
+    it = commands.add_parser(
+        'init', help='first run: find Claude Code, Codex and Hermes data, ingest it, say what to run next')
+    it.add_argument('--claude-dir', type=Path,
+                    help='transcripts dir (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
+    it.add_argument('--codex-dir', type=Path, help='Codex home (default: $CODEX_HOME, else ~/.codex)')
+    it.add_argument('--since', type=_positive,
+                    help='only ingest calls from the last N days (default: everything on disk)')
+    it.add_argument('--dry-run', action='store_true', help='detect and report only; write nothing')
+    it.add_argument('--json', action='store_true', help='print one tokenscope.init.v1 JSON object')
+    it.add_argument('--home', type=Path, help=home_help)
     hk = commands.add_parser('hook', help='agent plugin entry: start one background ingest and return (always exits 0)')
     hk.add_argument('agent', choices=('claude-code', 'codex'))
     hk.add_argument('--event', help='hook event name, only for the one-line error log')
@@ -923,6 +933,10 @@ def main(argv=None, *, ingest_timeout=10.0):
         from . import demo, profile
 
         return {'profile': profile, 'demo': demo}[args.command].run(args)
+    if args.command == 'init':
+        from . import init
+
+        return init.run(args)
     if args.command == 'dashboard':
         from . import webdash
 

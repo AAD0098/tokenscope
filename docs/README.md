@@ -1,5 +1,6 @@
 # Documentation index
 
+- [quickstart.md](quickstart.md): `tokenscope init`, the first command to run: finds your agents' data, ingests it and says what to run next.
 - [evidence.md](evidence.md): what is verified and what is not, plus limitations.
 - [context-alert.md](context-alert.md): the context alert, its settings and the handoff note.
 - [core.md](core.md): observer, CLI, install and remove, accounting contract, verification.

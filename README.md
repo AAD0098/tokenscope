@@ -58,6 +58,8 @@ The Python distribution is named **`tokenscope-ai`**, because `tokenscope` on Py
 
 **On PyPI:** `tokenscope-ai` is published at <https://pypi.org/project/tokenscope-ai/>, so `uv tool install tokenscope-ai` (or `pipx install tokenscope-ai`, or `pip install tokenscope-ai`) installs the same `tokenscope` CLI as the GitHub tag. Only the Hermes plugin needs the `hermes plugins install` line above.
 
+**Quick start:** after installing, run `tokenscope init`. It finds your Claude Code, Codex and Hermes data, ingests it (read-only) and says what to run next. See [docs/quickstart.md](docs/quickstart.md).
+
 **Try it in a minute, without any agent installed:**
 
 ```bash
