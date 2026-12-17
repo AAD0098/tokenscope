@@ -787,7 +787,7 @@ def build_parser():
         x.add_argument('--json', action='store_true')
         x.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     home_help = 'Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)'
-    ig = commands.add_parser('ingest', help='ingest usage from other tools (OTLP, Claude Code) into agent ledgers').add_subparsers(dest='source', required=True)
+    ig = commands.add_parser('ingest', help='ingest usage from other tools (OTLP, Claude Code, Codex) into agent ledgers').add_subparsers(dest='source', required=True)
     io_ = ig.add_parser('otlp', help='OTLP/JSON traces (GenAI spans) or logs (Claude Code events), one document or NDJSON')
     io_.add_argument('file', nargs='?', help='OTLP/JSON file, or - / omitted for stdin')
     io_.add_argument('--agent', help='agent name (default: claude-code for Claude Code events, else the resource service.name)')
@@ -806,6 +806,13 @@ def build_parser():
     cc.add_argument('--dry-run', action='store_true', help='map and validate only; write nothing')
     cc.add_argument('--json', action='store_true', help='print the counts as JSON')
     cc.add_argument('--home', type=Path, help=home_help)
+    cx = ig.add_parser('codex', help='OpenAI Codex sessions (read-only) as agent codex')
+    cx.add_argument('--codex-dir', type=Path, help='Codex home (default: $CODEX_HOME, else ~/.codex)')
+    cx.add_argument('--since', type=_positive, help='only calls from the last N days (default: everything on disk)')
+    cx.add_argument('--dry-run', action='store_true', help='map and validate only; write nothing')
+    cx.add_argument('--full', action='store_true', help='ignore the checkpoint and re-read every file')
+    cx.add_argument('--json', action='store_true', help='print the counts and plan windows as JSON')
+    cx.add_argument('--home', type=Path, help=home_help)
     pc = commands.add_parser('pilot-check', help='compare recorded Hermes sessions with ledger coverage')
     pc.add_argument('--state-db', type=Path, required=True)
     pc.add_argument('--ledger', type=Path, action='append', required=True,
@@ -858,6 +865,10 @@ def main(argv=None):
         from . import compressexp
 
         return compressexp.run(args)
+    if args.command == 'ingest' and args.source == 'codex':
+        from . import codex
+
+        return codex.run(args)
     if args.command == 'ingest' and args.source == 'claude-code':
         from . import claudecode
 

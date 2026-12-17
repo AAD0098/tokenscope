@@ -35,11 +35,12 @@ def test_cache_is_off_by_default(home, monkeypatch):
 def test_identical_scans_are_shared_and_callers_get_copies(home, monkeypatch):
     monkeypatch.setattr(sources, 'SCAN_TTL', 30)
     n = _count_calls(monkeypatch, '_load_tool_results')
-    a = sources.load_tool_results(home, None, NOW - 86400 + 0.25)
-    b = sources.load_tool_results(home, None, NOW - 86400 + 0.75)  # same minute: one scan serves both
+    base = (NOW - 86400) - (NOW - 86400) % 60  # minute-aligned: NOW is wall-clock, so +0.75 could cross a minute
+    a = sources.load_tool_results(home, None, base + 0.25)
+    b = sources.load_tool_results(home, None, base + 0.75)  # same minute: one scan serves both
     assert len(n) == 1 and a == b and a
     a[0]['tool'] = 'mutated'
-    assert sources.load_tool_results(home, None, NOW - 86400 + 0.5)[0]['tool'] != 'mutated'
+    assert sources.load_tool_results(home, None, base + 0.5)[0]['tool'] != 'mutated'
 
 
 def test_each_caller_gets_exactly_its_own_window(home, monkeypatch):

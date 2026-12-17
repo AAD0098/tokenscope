@@ -132,8 +132,12 @@ def test_upgrade_never_expires_rows_inside_their_window(tmp_path, monkeypatch):
     assert Observer(path).close(timeout=15)
     assert core.summary(path)['requests'] == OLD_ROWS
     now += 1
-    for _ in range(OLD_ROWS // 32 + 2):  # housekeeping prunes in bounded batches of 32
+    # Housekeeping prunes bounded batches of 32, and shutdown housekeeping is optional (skipped when close() has
+    # little time left), so a cycle prunes 0-2 batches: keep cycling, with a cap, rather than assume one per cycle.
+    for _ in range(4 * (OLD_ROWS // 32 + 2)):
         assert Observer(path).close(timeout=15)
+        if core.summary(path)['requests'] == 0:
+            break
     assert core.summary(path)['requests'] == 0
     with core.reader(path) as db:
         assert dict(db.execute('SELECT name, count FROM observer_health'))['pruned'] == OLD_ROWS

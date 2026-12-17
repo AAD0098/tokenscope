@@ -7,7 +7,7 @@
 - How full is the current chat, and is it time to hand off to a fresh one?
 - What does a verified, finished task cost in tokens, as opposed to a call?
 
-**Supported agents:** [Hermes Agent](https://hermes-agent.nousresearch.com/docs) natively, as a plugin with live recording, a context alert and dashboard and desktop tabs. [Claude Code](docs/claude-code.md) and any agent that emits [OpenTelemetry GenAI spans](docs/otel.md) through the standalone CLI, which reads their local transcripts or OTLP files.
+**Supported agents:** [Hermes Agent](https://hermes-agent.nousresearch.com/docs) natively, as a plugin with live recording, a context alert and dashboard and desktop tabs. [Claude Code](docs/claude-code.md), [OpenAI Codex](docs/codex.md) (`tokenscope ingest codex`) and any agent that emits [OpenTelemetry GenAI spans](docs/otel.md) through the standalone CLI, which reads their local transcripts or OTLP files.
 
 It is **observe-only**. It never changes a response, a route or a setting, it makes no model calls, and nothing leaves your computer. The one thing it adds is an optional short note to your message when a chat gets very large (see [the context alert](#the-context-alert)).
 

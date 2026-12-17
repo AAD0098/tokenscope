@@ -42,7 +42,7 @@ def _s(v):
 _isjunction = getattr(os.path, 'isjunction', lambda p: False)  # Python 3.12+; older: junctions are not detected
 
 
-def transcripts(claude_dir, skipped=None):
+def transcripts(claude_dir, skipped=None, suffixes=('.jsonl',)):
     """Every ``*.jsonl`` under the directory: ``<slug>/<session>.jsonl`` and ``<slug>/<session>/subagents/*.jsonl``.
     Symlinks and junctions (files or directories) and anything resolving outside the directory are not followed;
     they are counted in ``skipped['link']``, unreadable directories in ``skipped['unreadable_dir']``."""
@@ -69,7 +69,7 @@ def transcripts(claude_dir, skipped=None):
         skipped['link'] += len(dirs) - len(kept)
         dirs[:] = kept
         for n in names:
-            if not n.endswith('.jsonl'):
+            if not n.endswith(suffixes):
                 continue
             path = Path(here, n)
             try:
@@ -85,10 +85,10 @@ def transcripts(claude_dir, skipped=None):
 MAX_LINE = 16 * 1024 * 1024  # characters; a longer transcript line is skipped without being held in memory
 
 
-def _lines(path, skipped):
-    """JSON objects of one transcript, streamed. Corrupt, oversize or non-object lines are counted, never shown."""
+def _lines(path, skipped, keep=None, opener=open):
+    """JSON objects of one transcript, streamed (only lines containing a ``keep`` substring, if given). Corrupt, oversize or non-object lines are counted, never shown."""
     try:
-        with open(path, encoding='utf-8', errors='replace') as fh:
+        with opener(path, encoding='utf-8', errors='replace') as fh:
             while raw := fh.readline(MAX_LINE):
                 if not raw.endswith('\n') and len(raw) >= MAX_LINE:
                     while (chunk := fh.readline(1 << 20)) and not chunk.endswith('\n'):
@@ -96,6 +96,8 @@ def _lines(path, skipped):
                     skipped['oversize_line'] += 1
                     continue
                 if not raw.strip():
+                    continue
+                if keep and not any(k in raw for k in keep):
                     continue
                 try:
                     obj = json.loads(raw)
