@@ -946,3 +946,25 @@ def test_usage_context_baseline_is_the_users_own_and_abstains_when_thin():
     assert thin['usage_context']['baseline']['change_ratio'] is None and 'no baseline yet' in op.render(thin)
     assert doc_of(snap(rows=[]))['usage_context'] is None
     assert errors(d, SCHEMA) == []
+
+
+def test_exposure_split_takes_only_the_later_calls_it_needs():
+    """Each result is apportioned over the `later_calls` calls after it (by start time); a session's other calls,
+    before it or past that count, never contribute. Regression for the per-result tail copy (quadratic per session)."""
+    from tokenscope.optimise import exposure_split
+
+    def call(inp, cr, cw):
+        return dict(input_tokens=inp, cached_input_tokens=cr, cache_write_tokens=cw)
+    starts = [10, 20, 30, 40, 50]
+    calls = [call(100, 100, 0), call(100, 50, 50), call(100, 0, 0), call(0, 0, 0), call(100, 100, 0)]
+
+    class S:
+        def calls_index(self):
+            return {'s': (starts, calls)}
+    r = dict(session='s', chars=400, later_calls=3, ts=15)  # 100 tokens; the calls at 20, 30, 40
+    out = exposure_split(S(), [r])
+    assert (out['cache_read_tokens'], out['cache_write_tokens'], out['uncached_tokens'], out['unattributed_tokens']) \
+        == (50, 50, 100, 100)  # the 0-input call at 40 is unattributed; the call at 50 is past later_calls
+    r['later_calls'] = 9  # more later calls than the ledger has: the shortfall is unattributed, never guessed
+    out = exposure_split(S(), [r])
+    assert out['unattributed_tokens'] == 100 * (1 + 9 - 4) and out['cache_read_tokens'] == 150

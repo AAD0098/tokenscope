@@ -227,7 +227,11 @@ def get_cachebust():
 
 
 # ---- v2 routes: aggregates over the active profile (or a host-authorized combined set); nothing from the request reaches a path or SQL ----
-CACHE_TTL = 30  # seconds; keeps repeated page loads cheap
+CACHE_TTL = 30  # seconds a route payload is fresh: repeated page loads inside it are free
+# Seconds past CACHE_TTL a payload may still be shown (with its age) while it is recomputed in the background. Revisits
+# then render at once instead of re-running the analytics; a payload older than CACHE_TTL + CACHE_STALE is recomputed
+# before it is shown. 0 turns stale serving off (every call past CACHE_TTL waits for a fresh computation).
+CACHE_STALE = 900
 # Payloads are aggregates of at most a few KB (4.1 KB measured for /optimise), so an entry bound alone keeps this
 # under ~1 MB; keys are route x profile set x clamped days (a profile switch can never hit another profile's entry). One computation per key at a time (single flight).
 ROUTE_CACHE_MAX = 256
@@ -245,8 +249,9 @@ def _routes():
         with _init_guard:  # two first requests must share one cache (and so one flight)
             if _route_cache is None:
                 from tokenscope.ttlcache import TTLCache
-                _route_cache = TTLCache(ttl=CACHE_TTL, max_entries=ROUTE_CACHE_MAX, name="routes")
+                _route_cache = TTLCache(ttl=CACHE_TTL, max_entries=ROUTE_CACHE_MAX, name="routes", stale=CACHE_STALE)
     _route_cache.ttl = CACHE_TTL  # a no-op unless CACHE_TTL changed (then entries stored under the old TTL go)
+    _route_cache.stale = CACHE_STALE
     return _route_cache
 
 
@@ -262,6 +267,26 @@ def _release_if_idle():
         _idle_timer = None
         if _active == 0:
             _release_scans()
+
+
+_refresher = None  # one worker: background refreshes run one at a time and never compete with each other
+
+
+def _background(fn):
+    """Run a stale payload's refresh off the request thread. One worker, so a revisit that finds every route stale
+    queues their refreshes instead of running seven analytics at once next to the requests being served; each runs
+    inside _busy, so they share one scan exactly as a page load does."""
+    global _refresher
+    if _refresher is None:
+        with _init_guard:
+            if _refresher is None:
+                from concurrent.futures import ThreadPoolExecutor
+                _refresher = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tokenscope-refresh")
+
+    def run():
+        with _busy():
+            fn()
+    _refresher.submit(run)
 
 
 class _busy:
@@ -359,7 +384,7 @@ def _resolve_scope(sources, root, profile, scope):
     return [active], {"mode": "profile", "profile": active, "combined_available": avail}
 
 
-def _v2(name, profile, scope, days, build, fresh=None):
+def _v2(refresh, name, profile, scope, days, build, fresh=None):
     """Scope: the host's active profile by default; ``profile=`` may name another only if the host authorized it;
     ``scope=combined`` is an explicit opt-in the host must have authorized. The scope actually used is returned as
     ``scope`` and is what the page shows."""
@@ -378,9 +403,18 @@ def _v2(name, profile, scope, days, build, fresh=None):
         def compute():
             return {"status": "ok", "scope": info, **build(dashboard_data, root, only, days)}
         with _busy():
-            # context carries chat age: never cached. Everything else: one computation per route+profile set per CACHE_TTL;
-            # a failure is shared with concurrent waiters and never cached.
-            out = compute() if name == "context" else _routes().get_or_compute((name, str(root), tuple(only), days), compute)
+            # context carries chat age: never cached. Everything else is cached per route + profile set + days:
+            # fresh for CACHE_TTL, then served stale (labelled `data_age_s`) for up to CACHE_STALE while ONE background
+            # refresh per key recomputes it, so revisiting the tab never waits on analytics it has already shown.
+            # refresh=1 (the Refresh button) never gets a stale payload: it computes, or waits for the running refresh.
+            if name == "context":
+                out = compute()
+            elif refresh:
+                out = _routes().get_or_compute((name, str(root), tuple(only), days), compute)
+            else:
+                out, age = _routes().get_or_refresh((name, str(root), tuple(only), days), compute, _background)
+                if age >= CACHE_TTL:
+                    out = {**out, "data_age_s": round(age)}
             return fresh(dashboard_data, root, only, out) if fresh else out
     except Exception as exc:  # health: allow BLE001 -- class name only
         return {"status": "error", "issues": [f"{name} raised {type(exc).__name__}"]}
@@ -401,56 +435,56 @@ AllProfiles = Annotated[bool, Query(alias="all")]
 
 
 @router.get("/overview")
-def get_overview(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
-    return _v2("overview", profile, scope, days, lambda d, h, o, n: d.overview(h, o, n))
+def get_overview(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "overview", profile, scope, days, lambda d, h, o, n: d.overview(h, o, n))
 
 
 @router.get("/tools")
-def get_tools(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
-    return _v2("tools", profile, scope, days, lambda d, h, o, n: d.tools(h, o, n))
+def get_tools(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "tools", profile, scope, days, lambda d, h, o, n: d.tools(h, o, n))
 
 
 @router.get("/waste")
-def get_waste(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
-    return _v2("waste", profile, scope, days, lambda d, h, o, n: d.waste(h, o, n))
+def get_waste(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "waste", profile, scope, days, lambda d, h, o, n: d.waste(h, o, n))
 
 
 @router.get("/models")
-def get_models(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
-    return _v2("models", profile, scope, days, lambda d, h, o, n: d.models(h, o, n))
+def get_models(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "models", profile, scope, days, lambda d, h, o, n: d.models(h, o, n))
 
 
 @router.get("/sessions")
-def get_sessions(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
-    return _v2("sessions", profile, scope, days, lambda d, h, o, n: d.sessions(h, o, n))
+def get_sessions(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "sessions", profile, scope, days, lambda d, h, o, n: d.sessions(h, o, n))
 
 
 @router.get("/trend")
-def get_trend(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 14, scope: str | None = None):
-    return _v2("trend", profile, scope, days, lambda d, h, o, n: d.trend(h, o, n))
+def get_trend(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 14, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "trend", profile, scope, days, lambda d, h, o, n: d.trend(h, o, n))
 
 
 @router.get("/anomalies")
-def get_anomalies(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 28, scope: str | None = None):
-    return _v2("anomalies", profile, scope, days, lambda d, h, o, n: d.anomalies_report(h, o, n))
+def get_anomalies(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 28, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "anomalies", profile, scope, days, lambda d, h, o, n: d.anomalies_report(h, o, n))
 
 
 @router.get("/context")
-def get_context(profile: str | None = None, all_profiles: AllProfiles = False, scope: str | None = None):
-    return _v2("context", profile, scope, 1, lambda d, h, o, n: d.context(h, o))
+def get_context(profile: str | None = None, all_profiles: AllProfiles = False, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "context", profile, scope, 1, lambda d, h, o, n: d.context(h, o))
 
 
 @router.get("/windows")
-def get_windows(profile: str | None = None, all_profiles: AllProfiles = False, scope: str | None = None):
-    return _v2("windows", profile, scope, 1, lambda d, h, o, n: d.windows(h, o))
+def get_windows(profile: str | None = None, all_profiles: AllProfiles = False, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "windows", profile, scope, 1, lambda d, h, o, n: d.windows(h, o))
 
 
 @router.get("/optimise")
-def get_optimise(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
-    return _v2("optimise", profile, scope, days, lambda d, h, o, n: d.optimise(h, o, n))
+def get_optimise(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "optimise", profile, scope, days, lambda d, h, o, n: d.optimise(h, o, n))
 
 
 @router.get("/recommendations")
-def get_recommendations(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None):
-    return _v2("recommendations", profile, scope, days, lambda d, h, o, n: d.recommendations(h, o, n, context=False),
+def get_recommendations(profile: str | None = None, all_profiles: AllProfiles = False, days: int = 7, scope: str | None = None, refresh: bool = False):
+    return _v2(refresh, "recommendations", profile, scope, days, lambda d, h, o, n: d.recommendations(h, o, n, context=False),
                fresh=lambda d, h, o, out: d.with_context(out, h, o))  # the context rec depends on chat age: never cached

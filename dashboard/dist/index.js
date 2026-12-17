@@ -25,19 +25,56 @@
 
   // ---- data ----------------------------------------------------------------------------------------------
   // phase: loading | failed (network/HTTP) | done. A payload's own `status` (error/unavailable) is handled by Async.
-  function useApi(path, nonce, scope) {
-    const [s, setS] = useState({ phase: "loading", data: null, error: null, scope });
+  // Last payload per request, kept in memory for this page only (never written anywhere): returning to the tab paints
+  // it at once and revalidates. Bounded by the handful of section x scope URLs this page can request.
+  const lastPayload = new Map();
+  const LAST_MAX = 32;
+  const withParam = (url, kv) => url + (url.includes("?") ? "&" : "?") + kv;
+
+  // Which profile(s) a payload is for, as the server reported it (`scope`); null when it carries no scope.
+  const whoOf = (d) => (d && d.scope ? [d.scope.mode || "", d.scope.profile || "", (d.scope.profiles || []).join(",")].join(":") : null);
+  const seqOf = new Map();  // url -> newest request number: a late answer to an older request never overwrites a newer one
+
+  // `verified` is the scope this mount's own /context answer reported (null until then). Remembered payloads are painted
+  // only when they carry that same scope: the host can switch its active profile while this module stays loaded, and a
+  // URL alone does not say which profile its payload was for. `n` is the nonce a state answered for (-1: not yet).
+  function useApi(path, nonce, scope, wait, verified) {
+    // No profile and no all=1: the server answers for this host's active profile. Combined is an explicit opt-in that the
+    // server only honours when the host authorized it; the server reports the scope it used (payload.scope).
+    const url = "/" + path + (scope === "combined" ? (path.includes("?") ? "&" : "?") + "scope=combined" : "");
+    const [s, setS] = useState(() => ({ phase: "loading", data: null, error: null, scope, n: -1 }));
     useEffect(() => {
       let live = true;
       // A scope change (this profile <-> combined) drops the old report instead of showing it under the new label.
-      setS((p) => ({ phase: "loading", data: p.scope === scope ? p.data : null, error: null, scope }));
-      // No profile and no all=1: the server answers for this host's active profile. Combined is an explicit opt-in that the
-      // server only honours when the host authorized it; the server reports the scope it used (payload.scope).
-      SDK.fetchJSON(API + path + (scope === "combined" ? (path.includes("?") ? "&" : "?") + "scope=combined" : ""))
-        .then((data) => live && setS({ phase: "done", data, error: null, scope }))  // a failed refresh keeps `data` (stale) and sets phase "failed"
-        .catch((e) => live && setS((p) => ({ phase: "failed", data: p.data, error: String((e && e.message) || e), scope })));
+      setS((p) => ({ phase: "loading", data: (p.scope === scope && p.data) || null, error: null, scope, n: -1 }));
+      if (wait) return () => { live = false; };  // a secondary section: fetched once the primary ones have answered
+      const my = (seqOf.get(url) || 0) + 1;
+      seqOf.set(url, my);
+      const keep = (data) => {
+        if (live || seqOf.get(url) === my) {  // an unmounted page still remembers its answer, unless a newer one exists
+          lastPayload.delete(url);
+          lastPayload.set(url, data);
+          if (lastPayload.size > LAST_MAX) lastPayload.delete(lastPayload.keys().next().value);
+        }
+        if (live) setS({ phase: "done", data, error: null, scope, n: nonce });
+      };
+      const fail = (e) => live && setS((p) => ({ phase: "failed", data: p.data, error: String((e && e.message) || e), scope, n: nonce }));  // keeps `data` (stale)
+      // Refresh asks for fresh data (refresh=1). Otherwise the server may answer at once with a payload it computed
+      // earlier, marked `data_age_s`, while it recomputes in the background: show that, then ask again with refresh=1,
+      // which joins the server's running recomputation (no second computation) and returns its result.
+      const get = (u) => SDK.fetchJSON(API + u.slice(1));
+      get(nonce > 0 ? withParam(url, "refresh=1") : url)
+        .then((data) => {
+          keep(data);
+          if (live && data && typeof data.data_age_s === "number") return get(withParam(url, "refresh=1")).then(keep);
+        })
+        .catch(fail);
       return () => { live = false; };
-    }, [path, nonce, scope]);
+    }, [url, nonce, scope, wait]);
+    if (!s.data && verified) {  // before this mount's own answer: the remembered payload, if it is for the verified scope
+      const rem = lastPayload.get(url);
+      if (rem && whoOf(rem) === verified) return { ...s, data: rem };
+    }
     return s;
   }
 
@@ -365,9 +402,18 @@
     const [period, setPeriod] = useState("week");  // matches the 7-day recommendations, tools and waste below
     const [nonce, setNonce] = useState(0);
     const [scope, setScope] = useState("profile");  // "combined" only by the user's choice, and only offered when the host allows it
-    const rec = useApi("recommendations?days=" + DAYS, nonce, scope), ctx = useApi("context", nonce, scope), ov = useApi("overview?days=" + DAYS, nonce, scope);
-    const tools = useApi("tools?days=" + DAYS, nonce, scope), waste = useApi("waste?days=" + DAYS, nonce, scope), win = useApi("windows", nonce, scope);
-    const opt = useApi("optimise?days=" + DAYS, nonce, scope);
+    // Primary sections first: the live context meter, usage and windows read only the ledger and answer in well under a
+    // second at any size. The four analytics behind the tool-result scan start when those have answered, so on a large
+    // history they never queue the first paint behind seconds of CPU-bound work in the same server process (Python
+    // threads share one interpreter lock: seven concurrent requests made the cheapest one as slow as the slowest).
+    const ctx = useApi("context", nonce, scope);
+    const verified = ctx.n === nonce && ctx.phase === "done" ? whoOf(ctx.data) : null;
+    const ov = useApi("overview?days=" + DAYS, nonce, scope, false, verified), win = useApi("windows", nonce, scope, false, verified);
+    // Answered for this nonce (data or failure), not merely "not loading": a phase that flips back to loading on Refresh
+    // would let the analytics fire, cancel and fire again.
+    const held = ![ctx, ov, win].every((r) => r.n === nonce && r.phase !== "loading");
+    const rec = useApi("recommendations?days=" + DAYS, nonce, scope, held, verified), tools = useApi("tools?days=" + DAYS, nonce, scope, held, verified);
+    const waste = useApi("waste?days=" + DAYS, nonce, scope, held, verified), opt = useApi("optimise?days=" + DAYS, nonce, scope, held, verified);
     const busy = [rec, ctx, ov, tools, waste, win, opt].some((r) => r.phase === "loading");
     const combinedOk = scope === "combined" || [rec, ov].some((r) => r.data && r.data.scope && r.data.scope.combined_available);
     const refresh = useCallback(() => setNonce((n) => n + 1), []);

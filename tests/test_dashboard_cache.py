@@ -134,3 +134,82 @@ def test_scans_survive_staggered_requests_and_are_released_after_the_grace(api, 
     while scans()["entries"] and time.monotonic() < deadline:
         time.sleep(0.05)
     assert scans()["entries"] == 0 and api._idle_timer is None and api.cache_stats()["active_routes"] == 0
+
+
+# ---- stale-while-revalidate ------------------------------------------------------------------------------------------
+
+def _age_route_cache(api, seconds):
+    """Make every stored route payload `seconds` older (the cache's clock is monotonic; shift the stored stamps)."""
+    rc = api._routes()
+    with rc._guard:
+        for k, (t, v, w) in list(rc._data.items()):
+            rc._data[k] = (t - seconds, v, w)
+
+
+def _drain(api):
+    if api._refresher is not None:
+        api._refresher.submit(lambda: None).result(5)  # one worker: this runs after every queued refresh
+
+
+def test_revisit_after_ttl_is_served_stale_at_once_and_refreshed_in_the_background(api, monkeypatch):
+    from tokenscope import dashboard_data
+    real, n = dashboard_data.tools, [0]
+
+    def counted(*a, **k):
+        n[0] += 1
+        return real(*a, **k)
+    monkeypatch.setattr(dashboard_data, "tools", counted)
+    first = api.get_tools()
+    assert first["status"] == "ok" and "data_age_s" not in first and n[0] == 1
+    _age_route_cache(api, api.CACHE_TTL + 60)
+    stale = api.get_tools()
+    assert stale["data_age_s"] >= api.CACHE_TTL + 60  # labelled with its age
+    assert {k: v for k, v in stale.items() if k != "data_age_s"} == first
+    _drain(api)
+    assert n[0] == 2  # exactly one background recomputation
+    again = api.get_tools()
+    assert "data_age_s" not in again and n[0] == 2
+    s = api.cache_stats()["routes"]
+    assert (s["stale_served"], s["refreshes"], s["in_flight"]) == (1, 1, 0)
+
+
+def test_refresh_param_never_returns_a_stale_payload(api, monkeypatch):
+    api.get_overview()
+    _age_route_cache(api, api.CACHE_TTL + 5)
+    out = api.get_overview(refresh=True)
+    assert out["status"] == "ok" and "data_age_s" not in out
+
+
+def test_payload_older_than_ttl_plus_stale_is_recomputed_before_it_is_shown(api):
+    api.get_waste()
+    _age_route_cache(api, api.CACHE_TTL + api.CACHE_STALE + 1)
+    out = api.get_waste()
+    assert "data_age_s" not in out and api.cache_stats()["routes"]["stale_served"] == 0
+
+
+def test_failed_background_refresh_keeps_serving_the_stale_payload(api, monkeypatch):
+    from tokenscope import dashboard_data
+    first = api.get_models()
+    _age_route_cache(api, api.CACHE_TTL + 10)
+
+    def boom(*a, **k):
+        raise OSError("database is locked")
+    monkeypatch.setattr(dashboard_data, "models", boom)
+    assert api.get_models()["status"] == "ok"
+    _drain(api)
+    out = api.get_models()
+    assert out["status"] == "ok" and "data_age_s" in out
+    assert {k: v for k, v in out.items() if k != "data_age_s"} == first
+    assert api.cache_stats()["routes"]["failures"] >= 1
+
+
+def test_stale_payloads_stay_profile_isolated(api):
+    api.switch("default")
+    mine = api.get_overview()
+    api.switch("coder")
+    theirs = api.get_overview()
+    _age_route_cache(api, api.CACHE_TTL + 10)
+    assert api.get_overview()["scope"] == theirs["scope"]
+    api.switch("default")
+    assert api.get_overview()["scope"] == mine["scope"]
+    _drain(api)

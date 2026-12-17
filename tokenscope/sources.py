@@ -213,36 +213,64 @@ def _is_sep(tok):
     return all(c in _PUNCT for c in tok)
 
 
-def _family(toks, depth):
-    i, kw = 0, False
-    while i < len(toks):
+class _Toks:
+    """A command's tokens, lexed on demand. `_family` decides from the first few tokens of a command that is often
+    hundreds of tokens long (scripts, heredocs), so lexing all of it was most of a tool-result scan."""
+    __slots__ = ('_it', '_buf', '_done')
+
+    def __init__(self, tokens):
+        self._it, self._buf, self._done = iter(tokens), [], False
+
+    def has(self, i):
+        buf = self._buf
+        while len(buf) <= i and not self._done:
+            t = next(self._it, None)  # a posix shlex yields '' for an empty quoted word and stops at None
+            if t is None:
+                self._done = True
+            else:
+                buf.append(t)
+        return i < len(buf)
+
+    def __getitem__(self, i):
+        if not self.has(i):
+            raise IndexError(i)
+        return self._buf[i]
+
+    def after(self, i):
+        return itertools.takewhile(self.has, itertools.count(i + 1))
+
+
+def _family(toks, depth, i=0):
+    if not isinstance(toks, _Toks):
+        toks = _Toks(toks)
+    kw = False
+    while toks.has(i):
         t = toks[i]
         name = _base(t)
         if _is_sep(t) or _ENV.match(t):
             i += 1
         elif name in ('cd', 'pushd', 'popd') or name in _LOOPS:
             kw = kw or name in _LOOPS
-            while i < len(toks) and not _is_sep(toks[i]):
+            while toks.has(i) and not _is_sep(toks[i]):
                 i += 1
         elif name in _KEYWORDS:
             kw, i = True, i + 1
         elif name in _WRAPPERS:
             i += 1
-            while i < len(toks) and (toks[i].startswith('-') or _ENV.match(toks[i])):
+            while toks.has(i) and (toks[i].startswith('-') or _ENV.match(toks[i])):
                 i += 2 if toks[i] in _WRAP_VALUE.get(name, ()) else 1
         elif name == 'cmd' and depth < 2:
-            run = next((j for j in range(i + 1, len(toks)) if _CMD_RUN.match(toks[j]) or not _CMD_SWITCH.match(toks[j])), None)
+            run = next((j for j in toks.after(i) if _CMD_RUN.match(toks[j]) or not _CMD_SWITCH.match(toks[j])), None)
             if run is None or not _CMD_RUN.match(toks[run]):  # no /c or /k before a separator or a non-switch: plain cmd
                 return 'cmd'
-            rest = toks[run + 1:]
-            if not rest:
+            if not toks.has(run + 1):
                 return 'cmd'
-            return command_family(rest[0], depth + 1) if len(rest) == 1 else _family(rest, depth + 1)
+            return command_family(toks[run + 1], depth + 1) if not toks.has(run + 2) else _family(toks, depth + 1, run + 1)
         elif name in _SHELLS | _POWERSHELL and depth < 2:
             flag = ('-command', '-c') if name in _POWERSHELL else None
-            run = next((j for j in range(i + 1, len(toks)) if toks[j].lower() in flag) if flag else
-                       (j for j in range(i + 1, len(toks)) if toks[j][:1] == '-' and toks[j][1:2] != '-' and 'c' in toks[j]), None)
-            if run is not None and run + 1 < len(toks):
+            run = next((j for j in toks.after(i) if toks[j].lower() in flag) if flag else
+                       (j for j in toks.after(i) if toks[j][:1] == '-' and toks[j][1:2] != '-' and 'c' in toks[j]), None)
+            if run is not None and toks.has(run + 1):
                 return command_family(toks[run + 1], depth + 1)
             return name if name in FAMILIES else 'other'
         else:
@@ -277,13 +305,26 @@ def _sqlite_order(v):
     return (3, bytes(v))
 
 
+# With escape='' the lexer below can fail in one way only: input ending inside a quote ("No closing quotation").
+# Outside quotes '#' always comments out the rest of its line (shlex checks commenters before every other class, in
+# every unquoted state) and a quote always opens a quoted run that ends at the same quote character. So this scan
+# predicts the error exactly, and the tokens can then be produced lazily instead of all up front.
+_QUOTING = re.compile(r"""#[^\n]*|'[^']*'|"[^"]*"|(['"])""")
+
+
+def _unclosed_quote(command):
+    return any(m.group(1) for m in _QUOTING.finditer(command))
+
+
 def _lex_family(command, depth):
+    if _unclosed_quote(command):  # shlex would raise ValueError somewhere in the command: never a family
+        return 'other'
     lex = shlex.shlex(command, posix=True, punctuation_chars=True)
     lex.escape = ''  # keep Windows backslashes
     lex.wordchars += r':\$%@,+'  # drive letters, paths, $VARs
     try:
-        return _family(list(lex), depth)
-    except ValueError:
+        return _family(_Toks(lex), depth)
+    except ValueError:  # not expected after the check above; kept so a lexer surprise is 'other', never a crash
         return 'other'
 
 
@@ -320,6 +361,35 @@ def _unreferenced(content, later_words):
     return not any(i in later_words for i in ids)
 
 
+def _session_ts_index(db):
+    """True when messages has a full (not partial) index led by (session_id, timestamp): Hermes creates
+    idx_messages_session on it. Read from the schema, never created: a Hermes database is never modified."""
+    for name, partial in db.execute("SELECT name, partial FROM pragma_index_list('messages')"):
+        if not partial and [r[0] for r in db.execute(
+                'SELECT name FROM pragma_index_info(?) ORDER BY seqno', (name,))][:2] == ['session_id', 'timestamp']:
+            return True
+    return False
+
+
+# Distinct session ids in index order by skip-scan (one index seek per session, not a pass over every message), each
+# kept when it has a message at or after ?1. The NULL session (legacy rows) is checked separately and comes first,
+# as it does in `ORDER BY session_id`.
+_SESSIONS_SINCE = """
+WITH RECURSIVE s(id) AS (
+    SELECT (SELECT min(session_id) FROM messages)
+    UNION ALL
+    SELECT (SELECT min(session_id) FROM messages WHERE session_id > s.id) FROM s WHERE s.id IS NOT NULL)
+SELECT id FROM s WHERE id IS NOT NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.timestamp >= ?1)
+"""
+
+
+def _sessions_since(db, since):
+    """Session ids with at least one message at or after `since`, in `ORDER BY session_id` order. Cost: one index
+    seek per session in the database plus one per session kept (needs `_session_ts_index`)."""
+    null = db.execute('SELECT 1 FROM messages WHERE session_id IS NULL AND timestamp >= ? LIMIT 1', (since,)).fetchone()
+    return ([None] if null else []) + [r[0] for r in db.execute(_SESSIONS_SINCE, (since,))]
+
+
 def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
     """One dict per tool result: session, tool, chars, ts, later_calls (assistant turns after it, stopping at a
     detected compression summary), bounded (such a boundary exists), path (read_file basename), unreferenced
@@ -331,20 +401,36 @@ def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
             cols = {r[1] for r in db.execute('PRAGMA table_info(messages)')}
             flag = '_compressed_summary' if '_compressed_summary' in cols else '0'
             act = 'active = 1' if 'active' in cols else '1 = 1'  # older schemas have no active column
+            # length() reads a row's overflow pages: only results need it (assistant/boundary sizes are unused)
+            pick = (f"role, tool_name, tool_call_id, CASE WHEN role = 'tool' THEN length(content) END, timestamp, id, {flag} "
+                    f"FROM messages WHERE {act} AND (role IN ('tool','assistant') OR {flag} = 1)")
+            # Scoped (Hermes's idx_messages_session present, a window given): only sessions with a message inside the
+            # window are read, and only their rows inside it. A result outside the window is never reported and every
+            # row a reported result needs (the assistant turns and compression boundaries AFTER it) is at or after its
+            # own timestamp, so the rows before `since` cannot change any output: v0.8 read and sorted all of history
+            # here, which made every page load cost O(state.db size) whatever the date range (199 s at 1M calls).
+            # since > 0: a NULL timestamp counts as 0 below, so it is inside a window only when since <= 0, and SQL's
+            # `timestamp >= ?` would drop it. For since > 0 NULL rows sort first in a session and are never "after".
+            scoped = since is not None and since > 0 and _session_ts_index(db)
             seq = {}
-            for sid, role, name, cid, n, ts, mid, summ in db.execute(
-                    # length() reads a row's overflow pages: only results need it (assistant/boundary sizes are unused)
-                    f"SELECT session_id, role, tool_name, tool_call_id, CASE WHEN role = 'tool' THEN length(content) END, "
-                    f"timestamp, id, {flag} FROM messages "
-                    f"WHERE {act} AND (role IN ('tool','assistant') OR {flag} = 1) ORDER BY session_id, timestamp, id"):
-                seq.setdefault(sid, []).append(('boundary' if summ else role, name, cid, n or 0, ts, mid))
+            if scoped:
+                one = f'SELECT {pick} AND session_id IS ? AND timestamp >= ? ORDER BY timestamp, id'
+                for sid in _sessions_since(db, since):
+                    items = [('boundary' if summ else role, name, cid, n or 0, ts, mid)
+                             for role, name, cid, n, ts, mid, summ in db.execute(one, (sid, since))]
+                    if items:
+                        seq[sid] = items
+            else:
+                for sid, role, name, cid, n, ts, mid, summ in db.execute(
+                        f'SELECT session_id, {pick} ORDER BY session_id, timestamp, id'):
+                    seq.setdefault(sid, []).append(('boundary' if summ else role, name, cid, n or 0, ts, mid))
             big = {sid for sid, items in seq.items() if any(r == 'tool' and n // 4 >= big_tokens for r, _, _, n, *_ in items)}
             # Only sessions with a result inside the window produce rows, so only their assistant rows are fetched
             # (v0.8.1 fetched every assistant row in history: ~1 s per state.db whatever the window).
             live = set(seq) if since is None else {
                 sid for sid, items in seq.items() if any(r == 'tool' and name and (ts or 0) >= since for r, name, _, _, ts, _ in items)}
-            # ONE ordered walk over the assistant rows (messages has no session_id index, so a query per session would
-            # rescan the whole table each time). The sorter only carries (session_id, id, active); each row's text is then
+            # Without Hermes's session index (older state.db): ONE ordered walk over the assistant rows, since a query
+            # per session would rescan the whole table each time. With it, `scoped` queries each live session instead. The sorter only carries (session_id, id, active); each row's text is then
             # fetched by primary key, and `content` only for sessions that have a big result, so no message text sits in
             # SQLite's sort buffer or temp files and only ONE session's word sets are held in memory.
             args, fams = {}, {}  # (session, tool_call id) -> path (read_file) / command family (terminal)
@@ -406,17 +492,32 @@ def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
                 except (ValueError, TypeError, AttributeError):
                     return
 
-            fetch_all = 'SELECT content, tool_calls FROM messages WHERE id=?'
-            fetch_calls = 'SELECT NULL, tool_calls FROM messages WHERE id=?'
-            for sid, group in itertools.groupby(
-                    db.execute(f"SELECT session_id, id, {act} FROM messages WHERE role='assistant' ORDER BY session_id, id"),
-                    key=lambda r: r[0]):
-                if sid not in live:
-                    continue
+            def assistant_groups():
+                """(session, [(id, active, in window, content or None, tool_calls)]) for every live session, in
+                session order. `content` is read only for sessions with a big result and, when scoped, only for rows
+                inside the window (the only ones that can follow a reported result)."""
+                if scoped:
+                    for sid in seq:
+                        if sid in live:
+                            text = 'CASE WHEN timestamp >= ?2 THEN content END' if sid in big else 'NULL'
+                            yield sid, db.execute(  # a session_id index: no other session read (ORDER BY id is a sort
+                                # of this session's rows unless idx_messages_session_id(session_id, id) also exists)
+                                f"SELECT id, {act}, timestamp >= ?2, {text}, tool_calls FROM messages "
+                                "WHERE session_id IS ?1 AND role = 'assistant' ORDER BY id", (sid, since)).fetchall()
+                    return
+                fetch_all = 'SELECT content, tool_calls FROM messages WHERE id=?'
+                fetch_calls = 'SELECT NULL, tool_calls FROM messages WHERE id=?'
+                for sid, group in itertools.groupby(
+                        db.execute(f"SELECT session_id, id, {act} FROM messages WHERE role='assistant' ORDER BY session_id, id"),
+                        key=lambda r: r[0]):
+                    if sid in live:
+                        yield sid, ((mid, active, True, *db.execute(fetch_all if sid in big else fetch_calls, (mid,)).fetchone())
+                                    for _, mid, active in group)
+
+            for sid, group in assistant_groups():
                 atext = {}
-                for _, mid, active in group:
-                    c, tc = db.execute(fetch_all if sid in big else fetch_calls, (mid,)).fetchone()
-                    if sid in big and active:  # an inactive row's text never counts as "later"; its calls still resolve results
+                for mid, active, inwin, c, tc in group:
+                    if sid in big and active and inwin:  # an inactive row's text never counts as "later"; its calls still resolve results
                         atext[mid] = _words(((c or '') + ' ' + (tc or '')).replace('\\\\', '/').replace('\\', '/').lower())
                     if tc is not None:
                         calls(sid, mid, tc)
