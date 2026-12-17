@@ -106,6 +106,7 @@ To find the SHA of the current release: `git ls-remote https://github.com/bdaly3
 
 - **Dashboard:** run `hermes dashboard` and open the **TokenScope** tab.
 - **Standalone dashboard (no Hermes needed):** run `tokenscope dashboard`. It serves one local page, on `127.0.0.1` only, over every ledger: Hermes profiles, Claude Code, Codex and SDK agents. Read-only, with a per-run token in the URL. See [docs/dashboard-standalone.md](docs/dashboard-standalone.md).
+- **MCP server and status line (unreleased):** `claude mcp add tokenscope -- tokenscope mcp` lets your agent ask TokenScope about your usage through six read-only tools (aggregates only, no prompts or paths). `tokenscope statusline --print-config` prints a Claude Code status-line setting. See [docs/mcp.md](docs/mcp.md) and [docs/statusline.md](docs/statusline.md).
 - **Desktop app:** open **Capabilities → Plugins**, find **TokenScope** and switch it on if it is off. The change takes effect immediately.
 
 ### Update and remove
