@@ -4,7 +4,7 @@
 # env: TS_SNAPSHOT=<snapshot dir holding state.db, made with sqlite's online backup; never the live Hermes file>
 #      TS_SCRATCH=<scratch dir>   TS_NOW=<epoch the window ends at; default: newest message in the snapshot>
 set -e
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")" && (pwd -W 2>/dev/null || pwd))  # a native path: Windows Python cannot open /c/...
 src=${TS_SNAPSHOT:?set TS_SNAPSHOT}/state.db
 dst=${TS_SCRATCH:?set TS_SCRATCH}/cold_$2
 days=${3:-7}
