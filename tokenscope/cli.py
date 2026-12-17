@@ -9,6 +9,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from . import core
 from .core import LEDGER_SCHEMA_VERSION, inspect_task, reader, summary
 from .diagnose import DEFAULT_WEIGHTS
 
@@ -820,6 +821,11 @@ def build_parser():
     cx.add_argument('--full', action='store_true', help='ignore the checkpoint and re-read every file')
     cx.add_argument('--json', action='store_true', help='print the counts and plan windows as JSON')
     cx.add_argument('--home', type=Path, help=home_help)
+    hk = commands.add_parser('hook', help='agent plugin entry: start one background ingest and return (always exits 0)')
+    hk.add_argument('agent', choices=('claude-code', 'codex'))
+    hk.add_argument('--event', help='hook event name, only for the one-line error log')
+    hk.add_argument('--_run-ingest', dest='run_ingest', action='store_true', help=argparse.SUPPRESS)  # the detached child
+    hk.add_argument('--since', type=_positive, help=argparse.SUPPRESS)
     wd = commands.add_parser('dashboard', help='local web dashboard over every ledger (loopback only, read-only; Ctrl-C stops)')
     wd.add_argument('--port', type=_port, default=0, metavar='PORT', help='default 0: a free port')
     wd.add_argument('--no-open', action='store_true', help='print the URL and do not open a browser')
@@ -842,13 +848,45 @@ def build_parser():
     return parser
 
 
-def main(argv=None):
+def _parse(parser, argv):
+    """parse_args, except that a bad `hook` line (an unknown agent) exits 0 and silent: a hook never fails its host."""
+    if (sys.argv[1:] if argv is None else argv)[:1] != ['hook']:
+        return parser.parse_args(argv)
+    try:
+        with open(os.devnull, 'w') as quiet, contextlib.redirect_stderr(quiet):
+            return parser.parse_args(argv)
+    except SystemExit:
+        return None
+
+
+def _ingest(args):
+    if args.source == 'codex':
+        from . import codex
+
+        return codex.run(args)
+    if args.source == 'claude-code':
+        from . import claudecode
+
+        return claudecode.run(args)
+    from . import otel
+
+    return otel.run_ingest(args)
+
+
+def main(argv=None, *, ingest_timeout=10.0):
+    """``ingest_timeout``: seconds an ingest waits for a busy ledger. The hook's child passes the short default."""
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = _parse(parser, argv)
+    if args is None:
+        return 0
     if args.command == 'experiment' and args.store is None:
         from . import experiment
 
         args.store = experiment.STORE
+    if args.command == 'hook':
+        from . import hookrun
+
+        return hookrun.run(args)
     if args.command == 'pilot-check':
         from .pilot_check import EXIT_CODES, check
 
@@ -881,18 +919,16 @@ def main(argv=None):
         from . import compressexp
 
         return compressexp.run(args)
-    if args.command == 'ingest' and args.source == 'codex':
-        from . import codex
-
-        return codex.run(args)
-    if args.command == 'ingest' and args.source == 'claude-code':
-        from . import claudecode
-
-        return claudecode.run(args)
-    if args.command in ('ingest', 'otlp-receiver'):
+    if args.command == 'ingest':
+        previous, core.WRITER_TIMEOUT = core.WRITER_TIMEOUT, ingest_timeout  # a person is waiting: outwait a background ingest
+        try:
+            return _ingest(args)
+        finally:
+            core.WRITER_TIMEOUT = previous
+    if args.command == 'otlp-receiver':
         from . import otel
 
-        return otel.run_ingest(args) if args.command == 'ingest' else otel.run_receiver(args)
+        return otel.run_receiver(args)
     if args.command == 'outcome':
         from . import outcomes
 

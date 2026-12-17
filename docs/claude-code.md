@@ -87,6 +87,8 @@ Unreadable or corrupt lines are skipped and counted; error messages carry no tra
 
 ## Auto-ingest at session end
 
+The simplest way is the [TokenScope plugin](plugins.md): `claude plugin marketplace add bdaly3412/tokenscope` and `claude plugin install tokenscope@tokenscope`. Its hooks start a detached, debounced ingest and never block or fail a session. The manual alternative follows.
+
 Claude Code's `SessionEnd` hook runs a command when a session terminates (reference:
 https://code.claude.com/docs/en/hooks, retrieved 2026-12-13). In `~/.claude/settings.json`:
 
@@ -100,7 +102,7 @@ https://code.claude.com/docs/en/hooks, retrieved 2026-12-13). In `~/.claude/sett
 }
 ```
 
-The hook receives session JSON on stdin, which TokenScope ignores. Re-ingesting is idempotent.
+The hook receives session JSON on stdin, which TokenScope ignores. Re-ingesting is idempotent. This blocks until the ingest finishes (seconds on a large history, past the default 1.5 s `SessionEnd` budget), which is why the plugin uses `tokenscope hook claude-code` instead.
 
 ## Safety limits
 

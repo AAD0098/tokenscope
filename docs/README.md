@@ -10,6 +10,7 @@
 - [profile.md](profile.md): `profile`, the efficiency profiler report (where the context went, repeated reads, costly sessions, cost per success).
 - [demo.md](demo.md): `demo`, a deterministic synthetic Hermes home for screenshots, docs and tests.
 - [outcomes.md](outcomes.md): `check` budget gate and `outcomes` cost per verified success.
+- [plugins.md](plugins.md): Claude Code and Codex plugins (hooks that refresh the ledger in the background, skills), install, privacy, directory status.
 - [claude-code.md](claude-code.md): `tokenscope ingest claude-code`: Claude Code usage as agent `claude-code`, plus tool/file-read waste from transcripts.
 - [sdk.md](sdk.md): `tokenscope.sdk` and `tokenscope record`: record usage from any agent (schema, token semantics, storage).
 - [eval.md](eval.md): regression eval harness: run task suites, compare runs, gate CI.

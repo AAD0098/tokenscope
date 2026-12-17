@@ -37,6 +37,12 @@ def test_versions_agree():
     plug = re.search(r'^version: "([^"]+)"', (ROOT / 'plugin.yaml').read_text(encoding='utf-8'), re.M)[1]
     dash = json.loads((ROOT / 'dashboard' / 'manifest.json').read_text(encoding='utf-8'))['version']
     assert py == plug == dash
+    # The agent plugins may lead the repo: they name the release that first ships `tokenscope hook`. Never behind it.
+    market = json.loads((ROOT / '.claude-plugin' / 'marketplace.json').read_text(encoding='utf-8'))
+    versions = {json.loads((ROOT / m).read_text(encoding='utf-8'))['version']
+                for m in ('plugins/claude-code/.claude-plugin/plugin.json', 'plugins/codex/plugin.json')}
+    versions.add(market['plugins'][0]['version'])
+    assert len(versions) == 1 and tuple(map(int, versions.pop().split('.'))) >= tuple(map(int, py.split('.')))
     entry = (ROOT / 'docs' / 'catalog-submission.md').read_text(encoding='utf-8')
     assert f'version: "{plug}"' in entry  # the draft catalog entry labels the same code
 

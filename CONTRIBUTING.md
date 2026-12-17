@@ -36,6 +36,7 @@ hermes plugins validate .
 | `tokenscope/` | Core ledger, observer, reports and the CLI (`python -m tokenscope`) |
 | `dashboard/` | Dashboard tab: `manifest.json`, read-only API `plugin_api.py`, prebuilt `dist/` (no build step) |
 | `desktop/plugin.js` | Desktop-app tab (plain ESM, no build step) |
+| `plugins/` | Claude Code and Codex plugin packages (`claude-code/`, `codex/`) and the one source of their skills (`shared-skills/`, copied by `scripts/sync_plugin_skills.py`); marketplaces at `.claude-plugin/` and `.agents/plugins/`. Bump their versions with the others when releasing |
 | `tests/` | `test_release_ready.py` guards the install layout |
 | `docs/` | Design notes and evidence; see `docs/README.md` |
 
@@ -47,7 +48,7 @@ Keep them small and focused, add a test for any behaviour change, and add a line
 
 ## Releasing
 
-1. On a branch, set the new version in `pyproject.toml`, `plugin.yaml` and `dashboard/manifest.json`, and rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` (add a fresh empty `## [Unreleased]` above it and update the links at the bottom). `python scripts/release_check.py vX.Y.Z` must print the version.
+1. On a branch, set the new version in `pyproject.toml`, `plugin.yaml`, `dashboard/manifest.json`, `plugins/claude-code/.claude-plugin/plugin.json`, `plugins/codex/plugin.json` and `.claude-plugin/marketplace.json`, and rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` (add a fresh empty `## [Unreleased]` above it and update the links at the bottom). `python scripts/release_check.py vX.Y.Z` must print the version.
 2. Merge the pull request once `ci-ok` passes.
 3. Tag the merge commit on `main` and push the tag: `git tag -a vX.Y.Z -m "TokenScope X.Y.Z" <sha> && git push origin vX.Y.Z`.
 4. The `release` workflow checks that the tag is on `main` and matches the versions and changelog, runs the tests on Linux and Windows, builds the sdist, wheel and plugin zip with a SHA256SUMS file using a hash-pinned toolchain, signs a build-provenance attestation in a separate job that runs no build code (signing and publishing use the `release` environment, which only admits runs from `main` or a `v*` tag), then publishes the GitHub release with the changelog section as its notes. Only repository admins can create `v*` tags, and tags cannot be moved or deleted.

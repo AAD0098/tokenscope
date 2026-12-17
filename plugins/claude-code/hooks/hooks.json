@@ -1,0 +1,39 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v tokenscope >/dev/null 2>&1 && tokenscope hook claude-code --event SessionStart || true",
+            "async": true,
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v tokenscope >/dev/null 2>&1 && tokenscope hook claude-code --event Stop || true",
+            "async": true,
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v tokenscope >/dev/null 2>&1 && tokenscope hook claude-code --event SessionEnd || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

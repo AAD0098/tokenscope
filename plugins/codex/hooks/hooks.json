@@ -1,0 +1,40 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v tokenscope >/dev/null 2>&1 && tokenscope hook codex --event SessionStart || echo '{}'",
+            "command_windows": "cmd /c \"set NoDefaultCurrentDirectoryInExePath=1&&tokenscope hook codex --event SessionStart 2>nul || echo {}\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v tokenscope >/dev/null 2>&1 && tokenscope hook codex --event Stop || echo '{}'",
+            "command_windows": "cmd /c \"set NoDefaultCurrentDirectoryInExePath=1&&tokenscope hook codex --event Stop 2>nul || echo {}\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v tokenscope >/dev/null 2>&1 && tokenscope hook codex --event SessionEnd || echo '{}'",
+            "command_windows": "cmd /c \"set NoDefaultCurrentDirectoryInExePath=1&&tokenscope hook codex --event SessionEnd 2>nul || echo {}\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

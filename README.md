@@ -83,6 +83,8 @@ tokenscope ingest claude-code       # reads ~/.claude/projects read-only, record
 tokenscope today
 ```
 
+**Claude Code and Codex plugins** (unreleased, see [docs/plugins.md](docs/plugins.md)): `claude plugin marketplace add bdaly3412/tokenscope` then `claude plugin install tokenscope@tokenscope`, or `codex plugin marketplace add bdaly3412/tokenscope` then `codex plugin add tokenscope@tokenscope`. They refresh your ledger in the background after sessions and add usage, context-waste, optimise and dashboard skills. They need the CLI above.
+
 Hermes-only: live recording, the context alert, cache-bust analysis and the dashboard and desktop tabs. Everything that reads a ledger or a transcript (`today`, `profile`, `tools`, `waste`, `report`, `export`, …) works in both.
 
 <details>

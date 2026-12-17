@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "tokenscope",
+  "version": "0.10.0",
+  "description": "Local-first token usage profiler: refreshes your TokenScope ledger in the background after Codex sessions, and ships skills to review usage, context waste and optimisation advice. Needs the tokenscope CLI (PyPI: tokenscope-ai).",
+  "author": {
+    "name": "TokenScope contributors",
+    "url": "https://github.com/bdaly3412/tokenscope"
+  },
+  "homepage": "https://github.com/bdaly3412/tokenscope",
+  "repository": "https://github.com/bdaly3412/tokenscope",
+  "license": "Apache-2.0",
+  "keywords": [
+    "tokens",
+    "usage",
+    "profiler",
+    "observability",
+    "local-first"
+  ]
+}
