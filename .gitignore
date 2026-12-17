@@ -28,3 +28,9 @@ tests/test_dashboard_evidence/
 /build/
 /dist/
 .hermes-handoff/
+
+# Desktop bench outputs (server logs can hold local paths)
+scripts/desktop_bench/serve_*.log
+scripts/desktop_bench/out/
+scripts/desktop_bench/static/vendor.js
+scripts/desktop_bench/node_modules/

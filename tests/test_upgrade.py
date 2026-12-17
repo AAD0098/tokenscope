@@ -263,6 +263,7 @@ def test_every_frozen_schema_upgrades_to_current_and_is_stamped(tmp_path, monkey
         assert tuple(r[1] for r in db.execute('PRAGMA table_info(cache_fingerprints)')) == core.FINGERPRINT_COLUMNS
         assert core._has_table(db, 'request_timing') and core._has_table(db, 'cache_fingerprints_expiry')
         assert db.execute('SELECT count(*) FROM ledger_retention').fetchone()[0] == 1
+        assert core._has_table(db, 'requests_started')
 
 
 def test_fresh_ledger_is_created_at_the_current_version_and_reopen_is_a_noop(tmp_path, monkeypatch):
@@ -359,3 +360,43 @@ def test_cachebust_off_on_a_newer_ledger_says_to_upgrade_not_retention(tmp_path)
     out = cachebust.forget(tmp_path, path, wait_s=0.2)
     assert out['fingerprint_rows_deleted'] is None
     assert 'upgrade tokenscope' in out['fingerprint_rows_note'] and 'retention' not in out['fingerprint_rows_note']
+
+
+def test_v3_ledger_gains_the_started_at_index_without_a_version_bump_and_reads_use_it(tmp_path, monkeypatch):
+    """A ledger stamped 3 by 0.8.x opens with no upgrade step, keeps every row and its version (so 0.8.x still opens
+    it), and gains requests_started: the window and latest-call reads become index searches, not a scan and a sort."""
+    path = tmp_path / 'ledger.sqlite3'
+    _old_ledger(path, SCHEMA_FINGERPRINTS_TIMING, time.time())
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('PRAGMA user_version = 3')
+    before = _snapshot(path)
+    ran = _count_steps(monkeypatch)
+    core.connect_writer(path).close()
+    assert ran == [] and _version(path) == 3 == core.LEDGER_SCHEMA_VERSION
+    assert _snapshot(path) == before
+    with core.reader(path) as db:
+        plans = [' '.join(r[-1] for r in db.execute('EXPLAIN QUERY PLAN ' + q)) for q in (
+            'SELECT * FROM requests WHERE started_at >= 1100',
+            "SELECT * FROM requests WHERE outcome = 'success' AND kind = 'main' AND session_id IS NOT NULL "
+            'AND started_at IS NOT NULL ORDER BY started_at DESC LIMIT 1')]
+    assert all('USING INDEX requests_started' in p and 'TEMP B-TREE' not in p for p in plans), plans
+
+
+def test_request_index_is_never_built_past_the_disk_budget_and_is_retried(tmp_path):
+    """A ledger the budget cannot admit the index for opens without it (reads scan, rows still land); the next open
+    with room builds it."""
+    path = tmp_path / 'ledger.sqlite3'
+    db = core.connect_writer(path)
+    db.execute('DROP INDEX requests_started')
+    db.executemany(f"INSERT INTO requests VALUES ({','.join('?' * 21)})",
+                   [(f'e{i}', f'r{i}', 'main', 'success', 's', None, None, 'p', 'm', None, None, 1000.0 + i, 1001.0 + i,
+                     0, None, None, 1, 1, 1, 0, None) for i in range(4000)])
+    db.commit()
+    db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    db.close()
+    size = core.ledger_bytes(path)
+    with closing(core.connect_writer(path, max_bytes=2 * size + 200 * 1024)) as db:  # room for rows, not the index
+        assert not core._has_table(db, 'requests_started')
+    assert core.ledger_bytes(path) <= 2 * size + 200 * 1024
+    with closing(core.connect_writer(path, max_bytes=64 * 1024**2)) as db:
+        assert core._has_table(db, 'requests_started')

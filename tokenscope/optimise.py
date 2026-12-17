@@ -624,7 +624,11 @@ def exposure_split(s, rs):
             continue
         starts, calls = ix.get(r['session'], ([], []))
         ts = r.get('ts')
-        taken = [] if not isinstance(ts, (int, float)) else calls[bisect.bisect_right(starts, ts):][:later]
+        if not isinstance(ts, (int, float)):
+            taken = []
+        else:  # one slice of `later` calls: `calls[k:][:later]` copied the session's whole tail for every result
+            k = bisect.bisect_right(starts, ts)
+            taken = calls[k:k + later]
         unatt += n * (later - len(taken))
         for c in taken:
             inp, cr, cw = c['input_tokens'], c['cached_input_tokens'], c['cache_write_tokens']

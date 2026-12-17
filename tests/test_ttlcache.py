@@ -226,3 +226,112 @@ def test_invalid_bounds_are_rejected():
         TTLCache(ttl=10, max_entries=0)
     with pytest.raises(ValueError):
         TTLCache(ttl=10, max_entries=4, max_weight=10)  # a weight budget needs a weigher
+
+
+# ---- stale-while-revalidate ------------------------------------------------------------------------------------------
+
+class Deferred:
+    """A `background` that queues work instead of running it, so a test decides when a refresh happens."""
+    def __init__(self):
+        self.jobs = []
+
+    def __call__(self, fn):
+        self.jobs.append(fn)
+
+    def run(self):
+        jobs, self.jobs = self.jobs, []
+        for fn in jobs:
+            fn()
+
+
+def test_stale_entry_is_served_at_once_and_refreshed_once():
+    clk, bg = Clock(), Deferred()
+    c = TTLCache(ttl=10, max_entries=4, clock=clk, stale=100)
+    n = [0]
+
+    def compute():
+        n[0] += 1
+        return n[0]
+    assert c.get_or_refresh('k', compute, bg) == (1, 0.0)  # cold: computed in the caller
+    clk.t += 5
+    assert c.get_or_refresh('k', compute, bg) == (1, 5)  # fresh
+    clk.t += 10
+    assert c.get_or_refresh('k', compute, bg) == (1, 15)  # stale: old value now ...
+    assert c.get_or_refresh('k', compute, bg) == (1, 15)  # ... and a second stale read starts no second refresh
+    assert n[0] == 1 and len(bg.jobs) == 1
+    bg.run()
+    assert n[0] == 2
+    assert c.get_or_refresh('k', compute, bg) == (2, 0)  # the refreshed value, fresh again
+    s = c.stats()
+    assert (s['stale_served'], s['refreshes'], s['in_flight']) == (2, 1, 0)
+
+
+def test_get_or_compute_never_returns_stale_and_waits_for_a_running_refresh():
+    clk, bg = Clock(), Deferred()
+    c = TTLCache(ttl=10, max_entries=4, clock=clk, stale=100)
+    c.get_or_compute('k', lambda: 'old')
+    clk.t += 20
+    assert c.get_or_refresh('k', lambda: 'new', bg) == ('old', 20)
+    got = []
+    t = threading.Thread(target=lambda: got.append(c.get_or_compute('k', lambda: 'other')))
+    t.start()
+    time.sleep(0.05)
+    assert not got  # waits on the refresh flight, does not serve stale or compute a second time
+    bg.run()
+    t.join(2)
+    assert got == ['new']
+
+
+def test_past_ttl_plus_stale_computes_in_the_caller():
+    clk, bg = Clock(), Deferred()
+    c = TTLCache(ttl=10, max_entries=4, clock=clk, stale=5)
+    c.get_or_refresh('k', lambda: 'old', bg)
+    clk.t += 16
+    assert c.get_or_refresh('k', lambda: 'new', bg) == ('new', 0.0)
+    assert not bg.jobs and c.stats()['expired'] == 1
+
+
+def test_failed_refresh_keeps_stale_value_and_retries_next_time():
+    clk, bg = Clock(), Deferred()
+    c = TTLCache(ttl=10, max_entries=4, clock=clk, stale=100)
+    c.get_or_refresh('k', lambda: 'old', bg)
+    clk.t += 20
+
+    def boom():
+        raise OSError('db locked')
+    assert c.get_or_refresh('k', boom, bg)[0] == 'old'
+    bg.run()  # swallowed: no caller is waiting for a background refresh
+    assert c.stats()['failures'] == 1 and c.stats()['in_flight'] == 0
+    assert c.get_or_refresh('k', lambda: 'new', bg)[0] == 'old'
+    bg.run()
+    assert c.get_or_refresh('k', lambda: 'x', bg) == ('new', 0)
+
+
+def test_background_that_cannot_start_releases_the_flight():
+    clk = Clock()
+    c = TTLCache(ttl=10, max_entries=4, clock=clk, stale=100)
+    c.get_or_compute('k', lambda: 'old')
+    clk.t += 20
+
+    def refuse(fn):
+        raise RuntimeError('pool shut down')
+    assert c.get_or_refresh('k', lambda: 'new', refuse)[0] == 'old'
+    assert c.stats()['in_flight'] == 0
+    assert c.get_or_compute('k', lambda: 'new') == 'new'  # not stuck waiting on an aborted flight
+
+
+def test_stale_entries_still_count_against_bounds_and_sweep_after_ttl_plus_stale():
+    clk = Clock()
+    c = TTLCache(ttl=10, max_entries=2, clock=clk, stale=50)
+    c.get_or_compute('a', lambda: 1)
+    clk.t += 30
+    c.get_or_compute('b', lambda: 2)  # 'a' is stale, not swept
+    assert len(c) == 2
+    clk.t += 30
+    c.get_or_compute('c', lambda: 3)  # 'a' is past ttl + stale: swept; 'b' stale but kept
+    assert sorted(c.keys()) == ['b', 'c']
+
+
+def test_stale_must_be_non_negative():
+    with pytest.raises(ValueError):
+        TTLCache(ttl=1, max_entries=1, stale=-1)

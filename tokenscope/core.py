@@ -61,6 +61,15 @@ FINGERPRINT_INSERT = (f"INSERT OR REPLACE INTO cache_fingerprints ({', '.join(FI
 REQUEST_TIMING = '''CREATE TABLE IF NOT EXISTS request_timing (
     event_id TEXT PRIMARY KEY, first_chunk_at REAL, finish_reason TEXT
 ) WITHOUT ROWID'''
+# Every report reads a date window (`started_at >= ?`) and the context view reads the latest call (ORDER BY started_at
+# DESC LIMIT 1). Without this index each is a scan (and sort) of the whole ledger: 0.22 s for the latest call on a
+# 650k-row ledger, under 0.1 ms with it. Cost: about 8.5% more ledger bytes, one B-tree append per row (rows arrive
+# in time order) and a one-time build (0.5 s at 650k rows, on the observer's writer thread, never the hook).
+# Not a numbered schema step: it changes no row or column, every reader is correct with or without it (SQLite plans
+# either way), and a version bump would make an older tokenscope refuse the ledger. It is built only when the disk
+# budget admits it (ensure_request_index), so it never pushes a full ledger past TOKENSCOPE_MAX_BYTES.
+REQUEST_INDEX = 'CREATE INDEX IF NOT EXISTS requests_started ON requests(started_at)'
+REQUEST_INDEX_BYTES_PER_ROW = 48  # measured ~42 (8-byte REAL key + rowid + cell overhead); rounded up
 
 
 class Request(tuple):
@@ -284,10 +293,26 @@ def connect_writer(db_path, *, max_bytes=None, retention_seconds=None):
             # it without the table, as before it existed: request rows still land, housekeeping skips the table
             # (maintain() checks for it), a fingerprint write fails into its own counters, and the next open
             # tries again.
+        ensure_request_index(db, path, max_bytes)
         return db
     except BaseException:
         db.close()
         raise
+
+
+def ensure_request_index(db, path, max_bytes):
+    """Build requests_started if it is missing and the disk budget admits it. Fail soft: a busy, full or failing
+    ledger is left without it (reads scan, as before it existed) and the next writer open tries again."""
+    try:
+        if _has_table(db, 'requests_started'):
+            return True
+        rows = db.execute('SELECT count(*) FROM requests').fetchone()[0]
+        with writer_transaction(db):
+            admit(db, path, max_bytes, reserve=rows * REQUEST_INDEX_BYTES_PER_ROW)
+            db.execute(REQUEST_INDEX)
+        return True
+    except (sqlite3.Error, OSError):  # LedgerFull is an sqlite3.DatabaseError; admit() stats the file
+        return False
 
 
 def _busy_error(error):
