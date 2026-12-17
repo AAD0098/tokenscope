@@ -31,7 +31,7 @@
   const LAST_MAX = 32;
   const withParam = (url, kv) => url + (url.includes("?") ? "&" : "?") + kv;
 
-  function useApi(path, nonce, scope) {
+  function useApi(path, nonce, scope, wait) {
     // No profile and no all=1: the server answers for this host's active profile. Combined is an explicit opt-in that the
     // server only honours when the host authorized it; the server reports the scope it used (payload.scope).
     const url = "/" + path + (scope === "combined" ? (path.includes("?") ? "&" : "?") + "scope=combined" : "");
@@ -54,6 +54,7 @@
       // A scope change (this profile <-> combined) drops the old report instead of showing it under the new label.
       // A switch shows only what was remembered for the new scope's own URL, or nothing.
       setS((p) => ({ phase: "loading", data: (p.scope === scope && p.data) || lastPayload.get(url) || null, error: null, scope }));
+      if (wait) return () => { live = false; };  // a secondary section: fetched once the primary ones have answered
       // Refresh asks for fresh data (refresh=1). Otherwise the server may answer at once with a payload it computed
       // earlier, marked `data_age_s`, while it recomputes in the background: show that, then ask again with refresh=1,
       // which joins the server's running recomputation (no second computation) and returns its result.
@@ -65,7 +66,7 @@
         })
         .catch(fail);
       return () => { live = false; };
-    }, [url, nonce, scope]);
+    }, [url, nonce, scope, wait]);
     return s;
   }
 
@@ -393,9 +394,14 @@
     const [period, setPeriod] = useState("week");  // matches the 7-day recommendations, tools and waste below
     const [nonce, setNonce] = useState(0);
     const [scope, setScope] = useState("profile");  // "combined" only by the user's choice, and only offered when the host allows it
-    const rec = useApi("recommendations?days=" + DAYS, nonce, scope), ctx = useApi("context", nonce, scope), ov = useApi("overview?days=" + DAYS, nonce, scope);
-    const tools = useApi("tools?days=" + DAYS, nonce, scope), waste = useApi("waste?days=" + DAYS, nonce, scope), win = useApi("windows", nonce, scope);
-    const opt = useApi("optimise?days=" + DAYS, nonce, scope);
+    // Primary sections first: the live context meter, usage and windows read only the ledger and answer in well under a
+    // second at any size. The four analytics behind the tool-result scan start when those have answered, so on a large
+    // history they never queue the first paint behind seconds of CPU-bound work in the same server process (Python
+    // threads share one interpreter lock: seven concurrent requests made the cheapest one as slow as the slowest).
+    const ctx = useApi("context", nonce, scope), ov = useApi("overview?days=" + DAYS, nonce, scope), win = useApi("windows", nonce, scope);
+    const held = [ctx, ov, win].some((r) => r.phase === "loading");
+    const rec = useApi("recommendations?days=" + DAYS, nonce, scope, held), tools = useApi("tools?days=" + DAYS, nonce, scope, held);
+    const waste = useApi("waste?days=" + DAYS, nonce, scope, held), opt = useApi("optimise?days=" + DAYS, nonce, scope, held);
     const busy = [rec, ctx, ov, tools, waste, win, opt].some((r) => r.phase === "loading");
     const combinedOk = scope === "combined" || [rec, ov].some((r) => r.data && r.data.scope && r.data.scope.combined_available);
     const refresh = useCallback(() => setNonce((n) => n + 1), []);

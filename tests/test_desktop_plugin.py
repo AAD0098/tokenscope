@@ -110,3 +110,16 @@ def test_revisits_paint_remembered_data_and_revalidate_without_persisting_it(pat
     assert "const lastPayload = new Map()" in code and "LAST_MAX" in code
     assert 'typeof data.data_age_s === "number"' in code and code.count('"refresh=1"') == 2
     assert "lastPayload.clear()" in code
+
+
+@pytest.mark.parametrize("path", ["desktop/plugin.js", "dashboard/dist/index.js"])
+def test_primary_sections_are_requested_before_the_analytics(path):
+    """context, overview and windows read only the ledger; the four scan-backed analytics wait until those answered,
+    so a large history never queues the first paint behind them in the same server process."""
+    src = (REPO / path).read_text(encoding="utf-8")
+    assert "if (wait) return" in src and "[url, nonce, scope, wait]" in src
+    assert 'const held = [ctx, ov, win].some((r) => r.phase === "loading");' in src
+    for name in ("recommendations", "tools", "waste", "optimise"):
+        assert re.search(r'useApi\("' + name + r'\?days=" \+ DAYS, nonce, scope, held\)', src), name
+    for name in ("context", "overview", "windows"):
+        assert not re.search(r'useApi\("' + name + r'[^)]*held\)', src), name
