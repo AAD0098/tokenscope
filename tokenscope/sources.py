@@ -429,8 +429,8 @@ def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
             # (v0.8.1 fetched every assistant row in history: ~1 s per state.db whatever the window).
             live = set(seq) if since is None else {
                 sid for sid, items in seq.items() if any(r == 'tool' and name and (ts or 0) >= since for r, name, _, _, ts, _ in items)}
-            # ONE ordered walk over the assistant rows (messages has no session_id index, so a query per session would
-            # rescan the whole table each time). The sorter only carries (session_id, id, active); each row's text is then
+            # Without Hermes's session index (older state.db): ONE ordered walk over the assistant rows, since a query
+            # per session would rescan the whole table each time. With it, `scoped` queries each live session instead. The sorter only carries (session_id, id, active); each row's text is then
             # fetched by primary key, and `content` only for sessions that have a big result, so no message text sits in
             # SQLite's sort buffer or temp files and only ONE session's word sets are held in memory.
             args, fams = {}, {}  # (session, tool_call id) -> path (read_file) / command family (terminal)
@@ -500,7 +500,8 @@ def _load_tool_results(home, only=None, since=None, big_tokens=20_000):
                     for sid in seq:
                         if sid in live:
                             text = 'CASE WHEN timestamp >= ?2 THEN content END' if sid in big else 'NULL'
-                            yield sid, db.execute(  # idx_messages_session_id(session_id, id): no sort, no other session
+                            yield sid, db.execute(  # a session_id index: no other session read (ORDER BY id is a sort
+                                # of this session's rows unless idx_messages_session_id(session_id, id) also exists)
                                 f"SELECT id, {act}, timestamp >= ?2, {text}, tool_calls FROM messages "
                                 "WHERE session_id IS ?1 AND role = 'assistant' ORDER BY id", (sid, since)).fetchall()
                     return

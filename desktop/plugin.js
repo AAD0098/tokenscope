@@ -220,30 +220,34 @@ const lastPayload = new Map();
 const LAST_MAX = 32;
 const withParam = (url, kv) => url + (url.includes("?") ? "&" : "?") + kv;
 
-function useApi(path, nonce, scope, wait) {
+// Which profile(s) a payload is for, as the server reported it (`scope`); null when it carries no scope.
+const whoOf = (d) => (d && d.scope ? [d.scope.mode || "", d.scope.profile || "", (d.scope.profiles || []).join(",")].join(":") : null);
+const seqOf = new Map();  // url -> newest request number: a late answer to an older request never overwrites a newer one
+
+// `verified` is the scope this mount's own /context answer reported (null until then). Remembered payloads are painted
+// only when they carry that same scope: the host can switch its active profile while this module stays loaded, and a
+// URL alone does not say which profile its payload was for. `n` is the nonce a state answered for (-1: not yet).
+function useApi(path, nonce, scope, wait, verified) {
   // No profile and no all=1: the server answers for this host's active profile. Combined is an explicit opt-in that the
   // server only honours when the host authorized it; the server reports the scope it used (payload.scope).
   const url = "/" + path + (scope === "combined" ? (path.includes("?") ? "&" : "?") + "scope=combined" : "");
-  const [s, setS] = useState(() => lastPayload.has(url)
-    ? { phase: "done", data: lastPayload.get(url), error: null, scope }
-    : { phase: "loading", data: null, error: null, scope });
+  const [s, setS] = useState(() => ({ phase: "loading", data: null, error: null, scope, n: -1 }));
   useEffect(() => {
     let live = true;
-    const keep = (data) => {
-      // The host's active profile changed under this window: nothing remembered for the old one may be painted again.
-      const who = (d) => (d && d.scope ? (d.scope.mode || "") + ":" + (d.scope.profile || "") : null);
-      const prev = lastPayload.get(url);
-      if (prev && who(data) !== null && who(prev) !== null && who(prev) !== who(data)) lastPayload.clear();
-      lastPayload.delete(url);
-      lastPayload.set(url, data);
-      if (lastPayload.size > LAST_MAX) lastPayload.delete(lastPayload.keys().next().value);
-      if (live) setS({ phase: "done", data, error: null, scope });
-    };
-    const fail = (e) => live && setS((p) => ({ phase: "failed", data: p.data, error: String((e && e.message) || e), scope }));  // keeps `data` (stale)
     // A scope change (this profile <-> combined) drops the old report instead of showing it under the new label.
-    // A switch shows only what was remembered for the new scope's own URL, or nothing.
-    setS((p) => ({ phase: "loading", data: (p.scope === scope && p.data) || lastPayload.get(url) || null, error: null, scope }));
+    setS((p) => ({ phase: "loading", data: (p.scope === scope && p.data) || null, error: null, scope, n: -1 }));
     if (wait) return () => { live = false; };  // a secondary section: fetched once the primary ones have answered
+    const my = (seqOf.get(url) || 0) + 1;
+    seqOf.set(url, my);
+    const keep = (data) => {
+      if (live || seqOf.get(url) === my) {  // an unmounted page still remembers its answer, unless a newer one exists
+        lastPayload.delete(url);
+        lastPayload.set(url, data);
+        if (lastPayload.size > LAST_MAX) lastPayload.delete(lastPayload.keys().next().value);
+      }
+      if (live) setS({ phase: "done", data, error: null, scope, n: nonce });
+    };
+    const fail = (e) => live && setS((p) => ({ phase: "failed", data: p.data, error: String((e && e.message) || e), scope, n: nonce }));  // keeps `data` (stale)
     // The Refresh button asks for fresh data (refresh=1). Otherwise the server may answer at once with a payload it
     // computed earlier, marked `data_age_s`, while it recomputes in the background: show that, then ask again with
     // refresh=1, which joins the server's running recomputation (no second computation) and returns its result.
@@ -255,6 +259,10 @@ function useApi(path, nonce, scope, wait) {
       .catch(fail);
     return () => { live = false; };
   }, [url, nonce, scope, wait]);
+  if (!s.data && verified) {  // before this mount's own answer: the remembered payload, if it is for the verified scope
+    const rem = lastPayload.get(url);
+    if (rem && whoOf(rem) === verified) return { ...s, data: rem };
+  }
   return s;
 }
 
@@ -588,10 +596,14 @@ function TokenScopePage() {
   // second at any size. The four analytics behind the tool-result scan start when those have answered, so on a large
   // history they never queue the first paint behind seconds of CPU-bound work in the same server process (Python
   // threads share one interpreter lock: seven concurrent requests made the cheapest one as slow as the slowest).
-  const ctx = useApi("context", nonce, scope), ov = useApi("overview?days=" + DAYS, nonce, scope), win = useApi("windows", nonce, scope);
-  const held = [ctx, ov, win].some((r) => r.phase === "loading");
-  const rec = useApi("recommendations?days=" + DAYS, nonce, scope, held), tools = useApi("tools?days=" + DAYS, nonce, scope, held);
-  const waste = useApi("waste?days=" + DAYS, nonce, scope, held), opt = useApi("optimise?days=" + DAYS, nonce, scope, held);
+  const ctx = useApi("context", nonce, scope);
+  const verified = ctx.n === nonce && ctx.phase === "done" ? whoOf(ctx.data) : null;
+  const ov = useApi("overview?days=" + DAYS, nonce, scope, false, verified), win = useApi("windows", nonce, scope, false, verified);
+  // Answered for this nonce (data or failure), not merely "not loading": a phase that flips back to loading on Refresh
+  // would let the analytics fire, cancel and fire again.
+  const held = ![ctx, ov, win].every((r) => r.n === nonce && r.phase !== "loading");
+  const rec = useApi("recommendations?days=" + DAYS, nonce, scope, held, verified), tools = useApi("tools?days=" + DAYS, nonce, scope, held, verified);
+  const waste = useApi("waste?days=" + DAYS, nonce, scope, held, verified), opt = useApi("optimise?days=" + DAYS, nonce, scope, held, verified);
   const busy = [rec, ctx, ov, tools, waste, win, opt].some((r) => r.phase === "loading");
   const combinedOk = scope === "combined" || [rec, ov].some((r) => r.data && r.data.scope && r.data.scope.combined_available);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);

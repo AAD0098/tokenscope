@@ -311,7 +311,7 @@ def ensure_request_index(db, path, max_bytes):
             admit(db, path, max_bytes, reserve=rows * REQUEST_INDEX_BYTES_PER_ROW)
             db.execute(REQUEST_INDEX)
         return True
-    except sqlite3.Error:  # LedgerFull is an sqlite3.DatabaseError
+    except (sqlite3.Error, OSError):  # LedgerFull is an sqlite3.DatabaseError; admit() stats the file
         return False
 
 
