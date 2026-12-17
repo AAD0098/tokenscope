@@ -232,3 +232,60 @@ def test_generator_produces_rows(tmp_path):
         make(home / 'state.db', random.Random(seed), True, True)
         total += len(sources.load_tool_results(home, None, None, 3_000))
     assert total > 20
+
+
+def make_interleaved(path, rng, sessions=8, rows=400):
+    """Long sessions running side by side (each spans the whole timeline), so a window cuts every session and most
+    results' calls were made BEFORE it: ids are reused within and across sessions, some calls redefined, some rows
+    inactive, ids not in timestamp order. The scoped loader reads those calls by walking back only as far as needed."""
+    with sqlite3.connect(path) as c:
+        c.execute('CREATE TABLE messages (session_id, role, content, tool_call_id, tool_calls, tool_name, timestamp, '
+                  '_compressed_summary INTEGER DEFAULT 0, active INTEGER DEFAULT 1, id INTEGER PRIMARY KEY AUTOINCREMENT)')
+        sids = [f's{i}' for i in range(sessions)]
+        made = {s: [] for s in sids}
+        for i in range(rows):
+            sid = rng.choice(sids)
+            ts = 1000 + i * 10 + rng.choice([0, 0, 0, -25])  # a few rows out of id order
+            kind = rng.choice(['assistant', 'assistant', 'tool', 'tool', 'tool', 'boundary', 'user'])
+            if kind == 'assistant':
+                calls = []
+                for _ in range(rng.randint(0, 3)):
+                    cid = rng.choice(made[sid] or ['x']) if rng.random() < 0.25 else f'c{rng.randint(0, 120)}'
+                    made[sid].append(cid)
+                    name = rng.choice(['read_file', 'terminal', 'web'])
+                    arg = {'path': 'D:\\r\\' + rng.choice(WORDS)} if name == 'read_file' else {
+                        'command': rng.choice(['git log', 'pytest -q', 'ls -la', 'npm test'])}
+                    calls.append({'id': cid, 'function': {'name': name, 'arguments': json.dumps(arg)}})
+                c.execute('INSERT INTO messages (session_id, role, content, tool_calls, timestamp, active) VALUES (?,?,?,?,?,?)',
+                          (sid, 'assistant', ' '.join(rng.choice(WORDS) for _ in range(5)), json.dumps(calls) if calls else None,
+                           ts, 0 if rng.random() < 0.1 else 1))
+            elif kind == 'tool':
+                pool = made[sid] if made[sid] and rng.random() < 0.85 else [f'c{rng.randint(0, 120)}']
+                big = rng.random() < 0.15
+                c.execute('INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp) VALUES (?,?,?,?,?,?)',
+                          (sid, 'tool', ' '.join(rng.choice(WORDS) for _ in range(20)) + ' y' * (30_000 if big else 3),
+                           rng.choice(pool), rng.choice(['read_file', 'terminal', 'web']), ts))
+            elif kind == 'boundary':
+                c.execute('INSERT INTO messages (session_id, role, content, timestamp, _compressed_summary) VALUES (?,?,?,?,1)',
+                          (sid, 'user', 'summary', ts))
+            else:
+                c.execute('INSERT INTO messages (session_id, role, content, timestamp) VALUES (?,?,?,?)', (sid, 'user', 'hi', ts))
+        return 1000 + rows * 10
+
+
+@pytest.mark.parametrize('seed', range(30))
+def test_scoped_scan_resolves_calls_made_before_the_window(tmp_path, seed):
+    from _reference_tool_results_v081 import load_tool_results_v081
+    rng = random.Random(seed)
+    home = tmp_path / 'h'
+    home.mkdir()
+    end = make_interleaved(home / 'state.db', rng)
+    hermes_indexes(home / 'state.db')
+
+    def consumed(rows):
+        return [r if r['tool'] in sources.READ_TOOLS else {k: v for k, v in r.items() if k != 'path'} for r in rows]
+    for since in (end - 3000, end - 600, end - 100, 1000 + rng.randint(0, 2000)):
+        for big in (20_000, 3_000):
+            new, old = sources._load_tool_results(home, None, since, big), load_tool_results_v081(home, None, since, big)
+            assert consumed(new) == consumed(old), (since, big)
+            assert any(r['tool'] in sources.READ_TOOLS and r['path'] for r in new) or not new or since > end - 200
