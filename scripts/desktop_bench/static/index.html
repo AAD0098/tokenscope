@@ -1,0 +1,57 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>TokenScope desktop harness</title>
+<script type="importmap">{"imports": {"react": "/h/react.js", "@hermes/plugin-sdk": "/h/sdk.js"}}</script>
+<style>:root{--ui-text-primary:#e6e6e6;--ui-bg-editor:#1e1e1e;--ui-text-secondary:#aaa;--ui-bg-card:#2a2a2a;--ui-status-warning:#d7a000;--ui-red:#e05050}
+html,body{margin:0;height:100%;background:#1e1e1e;color:#e6e6e6;font:14px system-ui} #root{height:100vh}</style>
+</head><body><div id="root"></div>
+<script type="module">
+import { React, createRoot } from '/h/vendor.js';
+const plugin = (await import('/plugin.js')).default;
+let page = null;
+window.__reqs = [];
+plugin.register({
+  rest: (path) => { const t0 = performance.now(); const r = { path, t0 }; window.__reqs.push(r);
+    return fetch('/api/plugins/tokenscope' + path).then(async (x) => { const j = await x.json(); r.t1 = performance.now(); r.bytes = JSON.stringify(j).length; r.age = j && j.data_age_s; if (!x.ok) throw new Error(x.status); return j; }); },
+  onDispose: () => {},
+  registerMany: (items) => { page = items.find((i) => i.area === 'routes'); },
+});
+const root = createRoot(document.getElementById('root'));
+// One "tab open": mount the page and record when sections get data. Resolves when nothing is loading any more.
+window.openTab = () => new Promise((resolve) => {
+  window.__reqs = [];
+  const marks = {}, t0 = performance.now();
+  let maxGap = 0, last = t0, raf = true;
+  const frame = (t) => { maxGap = Math.max(maxGap, t - last); last = t; if (raf) requestAnimationFrame(frame); };
+  requestAnimationFrame(frame);
+  const longTasks = [];
+  const lt = new PerformanceObserver((l) => l.getEntries().forEach((e) => e.startTime >= t0 && longTasks.push(e.duration)));
+  try { lt.observe({ type: 'longtask', buffered: false }); } catch (e) {}
+  const check = () => {
+    const now = performance.now() - t0;
+    const pg = document.querySelector('.ts-page');
+    if (!pg) return;
+    if (marks.shell === undefined) marks.shell = now;
+    for (const sec of pg.querySelectorAll('section.ts-sec')) {
+      const id = (sec.getAttribute('aria-labelledby') || '?').replace(/^ts-/, '');
+      if (marks['s_' + id] === undefined && !sec.querySelector('.ts-loading')) marks['s_' + id] = now;
+    }
+    const loading = pg.querySelectorAll('.ts-loading').length;
+    if (marks.first === undefined && (marks.s_first !== undefined) && (marks.s_ctx !== undefined)) marks.first = now;
+    if (marks.any === undefined && Object.keys(marks).some((k) => k.startsWith('s_'))) marks.any = now;
+    if (loading === 0 && pg.getAttribute('aria-busy') === 'false') {
+      marks.complete = now;
+      mo.disconnect(); lt.disconnect(); raf = false;
+      setTimeout(() => resolve({ marks, maxFrameGap: Math.round(maxGap), longTasks: longTasks.length,
+        longTaskMs: Math.round(longTasks.reduce((a, b) => a + b, 0)),
+        reqs: window.__reqs.map((r) => ({ path: r.path, ms: Math.round(r.t1 - r.t0), start: Math.round(r.t0 - t0), bytes: r.bytes, age: r.age })) }), 0);
+    }
+  };
+  const mo = new MutationObserver(check);
+  mo.observe(document.getElementById('root'), { subtree: true, childList: true, attributes: true, characterData: true });
+  root.render(React.createElement(page.render));
+  queueMicrotask(check);
+});
+window.closeTab = () => root.render(null);
+window.clickRefresh = () => document.querySelector('button[aria-label="Refresh all sections"]').click();
+window.__ready = true;
+</script></body></html>
