@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from test_dashboard_integration import HOST, dashboard  # noqa: F401  (fixture re-export)
+from test_dashboard_integration import HOST, TOKEN, dashboard  # noqa: F401  (fixture re-export)
 
 sync_api = pytest.importorskip("playwright.sync_api")
 pytestmark = pytest.mark.skipif(HOST is None, reason="no Hermes checkout / interpreter with host dependencies")
@@ -115,6 +115,10 @@ def open_page(browser, base, size, data=None, fail=()):
     """data: {route: payload} intercepts those routes (None = real backend). fail: routes answered with HTTP 500."""
     ctx = browser.new_context(viewport={"width": size[0], "height": size[1]})
     page = ctx.new_page()
+    # The disposable server uses TOKEN. Seed the slot a Hermes launch link fills for this tab.
+    session_key = "hermes.webapp.session.v1:" + json.dumps([base, ""], separators=(",", ":"))
+    page.add_init_script(f"if (location.origin === {json.dumps(base)}) "
+                         f"sessionStorage.setItem({json.dumps(session_key)}, {json.dumps(TOKEN)});")
     problems = []
     page.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: problems.append(str(e)))
@@ -161,8 +165,8 @@ def test_ok_state(dashboard, browser, width):
     assert page.locator("[role=meter][aria-label='Context used in your main chat']").get_attribute("aria-valuenow") == "79"
     assert page.locator(".ts-first-title").inner_text().endswith("opened in the home folder")  # context rec absent from the list
     assert "87%" in text and "Measured" in text and "Estimate" in text and text.count("Do this:") >= 4
-    assert page.locator(".ts-rest li").count() == 2  # ranks 2 and 3
-    rest = page.locator(".ts-rest").inner_text()
+    assert page.locator(".ts-first-sec .ts-rest li").count() == 2  # ranks 2 and 3
+    rest = page.locator(".ts-first-sec .ts-rest").inner_text()
     assert "up to" in rest and "can exceed your total usage" in rest  # upper-bound re-read: labelled and explained
     # usage defaults to the 7-day window of the recommendations, and says so
     assert "Last 7 days" in text and "Showing the last 7 days" in text and "4,776" in text and "112.7M" in text
@@ -260,6 +264,7 @@ def test_real_routes_unmocked(dashboard, browser):
     ctx, page, problems = open_page(browser, dashboard["base"], SIZES["1440"])
     text = page.inner_text(".ts-page")
     assert "Could not reach the dashboard" not in text and "What to do first" in text
+    assert "Use the local CLI for shared outcomes and experiments." in text
     assert_sane(page, problems, "1440")
     ctx.close()
 
@@ -334,5 +339,5 @@ def test_hidden_context_rec_renumbers_from_one(dashboard, browser):
     ctx, page, problems = open_page(browser, dashboard["base"], SIZES["1440"], data)
     assert page.locator(".ts-first .ts-rank").inner_text() == "1" and "Recommendation 1:" in page.locator(".ts-first-title").inner_text()
     assert page.locator(".ts-first-title").inner_text().endswith("home folder") and "Hand off the chat" not in page.inner_text(".ts-page")
-    assert page.locator(".ts-rest .ts-rank").all_inner_texts() == ["2", "3"]
+    assert page.locator(".ts-first-sec .ts-rest .ts-rank").all_inner_texts() == ["2", "3"]
     ctx.close()

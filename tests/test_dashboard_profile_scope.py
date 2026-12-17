@@ -16,6 +16,7 @@ import pytest
 
 from test_dashboard_support import DASHBOARD
 from test_v2 import NOW, call
+from tokenscope import compressexp, optimise, outcomes
 
 ROUTES = ("overview", "tools", "waste", "models", "sessions", "trend", "anomalies", "context", "windows", "optimise", "recommendations")
 A, B = "alpha", "beta"
@@ -162,3 +163,49 @@ def test_cache_key_holds_the_profile_set(world):
     api.get_overview()
     after = api.cache_stats()["routes"]
     assert after["entries"] == before["entries"] + 1 and after["misses"] == before["misses"] + 1  # a miss, not a hit on alpha's entry
+
+
+def test_optimise_omits_unowned_evidence_across_profile_switches_and_cache_hits(world, monkeypatch):
+    root = world.state.homes["default"]
+    name = "beta-private-compression"
+    manifest = compressexp.exp_dir(root) / f"{name}.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(compressexp, "report", lambda *args, **kwargs: {
+        "status": "complete", "baseline": "original", "margin": 0.1,
+        "recommendations": {"test": {"arm": "shorter"}},
+    })
+    for i in range(2):
+        outcomes.record_outcome(root, f"beta-task-{i}", True, labels={"owner": B},
+                                start=NOW - 601 + i * 10, end=NOW - 598 + i * 10)
+
+    # Confirm the shared fixtures produce a named finding and cost attribution in the local CLI engine.
+    cli = optimise.build(root, [A], now=NOW)
+    assert any(f["scope"].get("experiment") == name for f in cli["findings"])
+    assert cli["coverage"]["outcomes"]["joined"] == 2
+
+    def check(**kwargs):
+        report = world.get_optimise(**kwargs)
+        assert report["status"] == "ok", report
+        assert report["coverage"]["outcomes_joined"] == 0
+        assert name not in _text(report)
+        assert all(f["rule"] != "R12" for f in report["findings"])
+        return report
+
+    alpha = check(all_profiles=True)
+    world.state.home = world.state.homes[B]
+    assert check()["scope"]["profile"] == B
+    monkeypatch.setenv(world.COMBINED_ENV, A)
+    assert check(scope="combined")["scope"]["mode"] == "combined"
+    monkeypatch.delenv(world.COMBINED_ENV)
+    world.state.home = world.state.homes[A]
+    hits = world.cache_stats()["routes"]["hits"]
+    assert check() == alpha
+    assert world.cache_stats()["routes"]["hits"] == hits + 1
+
+    # Omitted is not "none recorded"; and a snapshot that already read shared evidence cannot be reused to omit it.
+    held_back = optimise.Snapshot(root, [A], now=NOW, include_shared_evidence=False)
+    assert "no profile owner" in optimise.capabilities(held_back)["hermes"]["verified_outcomes"]
+    with pytest.raises(ValueError, match="shared evidence"):
+        optimise.build(root, [A], now=NOW, snap=optimise.Snapshot(root, [A], now=NOW), include_shared_evidence=False)
+    assert optimise.build(root, [A], now=NOW, snap=held_back, include_shared_evidence=False)["coverage"]["outcomes"]["joined"] == 0

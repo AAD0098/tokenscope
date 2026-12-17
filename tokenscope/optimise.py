@@ -53,7 +53,8 @@ R06_MIN_SHARE, R06_MIN_CHILDREN = 0.25, 5
 R07_MIN_FAILED, R07_MIN_SHARE = 10, 0.02
 MIN_TASKS = 30            # outcomes' min_reliable_n: below it quality-adjusted claims are not made
 R10_MIN_GROUP = 10
-MAX_EXPERIMENTS = 5       # compression experiments read per run (bounded)
+MAX_EXPERIMENTS = 5       # completed compression experiments per report
+MAX_EXPERIMENT_READS = 25 # total manifests inspected, including incomplete or unreadable ones
 DEFAULT_TOP = 5
 # R02/R15: tools whose results can change a file or run arbitrary commands (a re-read after one is a legitimate re-read).
 # Edit targets are not recorded in tool results, so any such call between two reads counts, whichever file it touched.
@@ -118,7 +119,8 @@ def _source_of(profile_name):
 class Snapshot:
     """Everything the rules read, loaded once for one bounded window. Rows are the ledger's successful calls."""
 
-    def __init__(self, home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None, scope_sessions=False):
+    def __init__(self, home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None,
+                 scope_sessions=False, *, include_shared_evidence=True):
         self.home, self.days, self.source = Path(home), _bound_days(days), source
         days = self.days
         self.now = now or time.time()
@@ -142,14 +144,16 @@ class Snapshot:
         self.limits = summary.limits(self.home)
         self.caps = modelcaps.load(self.home)
         self.hcfg = hermesconfig.Reader(self.home)  # allowlisted Hermes settings, read lazily and only when a finding needs one
-        self.outcome_note = None
-        try:
-            self.tasks = outcomes.load_store(self.home, days, self.now)[0]
-        except outcomes.NoOutcomes:
-            self.tasks = []
-        except (outcomes.InputError, OSError, ValueError) as e:  # unreadable store: degrade, never crash or echo paths
-            self.tasks, self.outcome_note = [], f'outcome store unreadable ({type(e).__name__})'
-        self.experiments = _experiments(self.home)
+        self.tasks, self.experiments, self.outcome_note = [], [], None
+        self.shared_evidence = include_shared_evidence  # False: shared outcome/experiment stores deliberately not read
+        if include_shared_evidence:
+            try:
+                self.tasks = outcomes.load_store(self.home, days, self.now)[0]
+            except outcomes.NoOutcomes:
+                pass
+            except (outcomes.InputError, OSError, ValueError) as e:
+                self.outcome_note = f'outcome store unreadable ({type(e).__name__})'
+            self.experiments = _experiments(self.home)
         self._derive()
 
     @classmethod
@@ -259,7 +263,7 @@ def _valid_result(r):
 
 
 def _experiments(home):
-    """[(name, compressexp.report)], newest first, until MAX_EXPERIMENTS complete ones are read; unreadable ones are listed as None."""
+    """Read recent compression reports up to the completed and total limits."""
     from . import compressexp
     d = compressexp.exp_dir(home)
     if not d.is_dir():
@@ -271,7 +275,7 @@ def _experiments(home):
         except OSError:  # deleted while we listed
             continue
     out, complete = [], 0
-    for _, _, stem in sorted(aged):  # newest first; in-progress experiments do not use up the cap
+    for _, _, stem in sorted(aged)[:MAX_EXPERIMENT_READS]:
         try:
             rep = compressexp.report(home, stem, resamples=200)
         except Exception:  # noqa: BLE001 - a broken manifest must not break the report; it is listed as unreadable
@@ -332,7 +336,8 @@ def capabilities(s):
         out[kind] = dict(calls=len(rs), token_usage=level(len(known), len(rs)), cache_accounting=level(len(cache), len(rs)),
                          tool_attribution=tools, delegation=deleg,
                          failed_calls=(('available' if s.failed else 'none recorded (observer hook)') if kind == 'hermes' else 'unavailable'),
-                         verified_outcomes='available' if s.tasks else 'not recorded',
+                         verified_outcomes=('available' if s.tasks else 'not recorded' if getattr(s, 'shared_evidence', True)
+                                            else 'not shown: the shared outcome store has no profile owner'),
                          provider_billing='not established',
                          **lat.get(kind, dict(request_timing='unavailable', pre_generation_delay='unavailable',
                                               decode_throughput='unavailable', total_duration='unavailable', tool_time='unavailable')))
@@ -1810,8 +1815,12 @@ def valid_project(name):
     return isinstance(name, str) and 0 < len(name) <= 64 and not re.search(r'[\\/]', name) and not _CTRL.search(name)
 
 
-def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None, rules=None, snap=None, project=None, scope_sessions=False):
-    s = snap or Snapshot(home, only, days, now, source, claude_dir, multipliers, scope_sessions)
+def build(home, only=None, days=7, now=None, source='hermes', claude_dir=None, multipliers=None, rules=None, snap=None,
+          project=None, scope_sessions=False, *, include_shared_evidence=True):
+    if snap is not None and not include_shared_evidence and getattr(snap, 'shared_evidence', True):
+        raise ValueError('snap was loaded with shared evidence; include_shared_evidence=False needs a snapshot without it')
+    s = snap or Snapshot(home, only, days, now, source, claude_dir, multipliers, scope_sessions,
+                         include_shared_evidence=include_shared_evidence)
     fs, errors, proj, full = [], [], None, s
     if project is not None:
         if not valid_project(project):

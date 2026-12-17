@@ -360,7 +360,7 @@ const OPT_LEVEL = { experimentally_verified: "Experimentally verified", observed
 function Optimise({ res }) {
   return h(Async, { res, label: "evidence-based recommendations" }, (d) => {
     const fs = d.findings || [], cov = d.coverage || {};
-    const head = h("p", { className: "ts-fine" }, cov.covered_days + " of " + cov.requested_days + " days observed" + (cov.retention_limited ? " (retention-limited)" : "") + ". Verified task outcomes: " + (cov.outcomes_joined || "none recorded") + ".");
+    const head = h("p", { className: "ts-fine" }, cov.covered_days + " of " + cov.requested_days + " days observed" + (cov.retention_limited ? " (retention-limited)" : "") + ". Use the local CLI for shared outcomes and experiments.");
     if (!fs.length) return h(Fragment, null, h(Note, { kind: "ok" }, d.conclusion === "no_data" ? "No calls recorded in the last " + d.days + " days." : "No sufficiently supported optimisation recommendation is available."), head);
     return h(Fragment, null, head,
       h("ol", { className: "ts-rest ts-opt" }, fs.map((f) => h("li", { key: f.id },
