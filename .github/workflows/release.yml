@@ -351,7 +351,11 @@ jobs:
               && python3 - <<'EOF' && exit 0
           import hashlib, json, pathlib, sys
           files = {f['filename']: f['digests']['sha256'] for f in json.load(open('index.json')).get('urls', [])}
-          for path in sorted(pathlib.Path('upload').iterdir()):
+          # Only the distributions: the publish action also leaves *.publish.attestation files here, which the index does not list.
+          dists = sorted(p for p in pathlib.Path('upload').iterdir() if p.name.endswith(('.whl', '.tar.gz')))
+          if len(dists) != 2:
+              print(f'expected one wheel and one sdist in upload/, found {len(dists)}'); sys.exit(1)
+          for path in dists:
               if files.get(path.name) != hashlib.sha256(path.read_bytes()).hexdigest():
                   print(f'{path.name}: not (yet) identical on the index'); sys.exit(1)
               print(f'{path.name}: identical on the index')
