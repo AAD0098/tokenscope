@@ -50,6 +50,7 @@ whose `gen_ai.operation.name` is `chat`, `text_completion` or `generate_content`
 | `gen_ai.usage.cache_write.input_tokens` | `cache_write_tokens` |
 | `error.type` (`_OTHER` = unknown, becomes NULL), `http.response.status_code` | `error_type`, `status_code` (failure only) |
 | `tokenscope.kind`, `.api_mode`, `.retry_count`, `.reasoning_tokens` | same-named fields |
+| `tokenscope.cache_write_5m_tokens`, `tokenscope.cache_write_1h_tokens` | same-named fields (the cache-write TTL split, as `tokenscope export` writes it). Claude Code's own log events carry no split, so those rows keep it NULL |
 
 Round trip: exporting a ledger and ingesting the result into a fresh home gives the same rows (compared on every ledger
 field the export carries; ids are re-derived, and `turn_id`, `request_id` and stream timing are not exported). Times keep

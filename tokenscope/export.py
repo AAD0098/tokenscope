@@ -13,7 +13,7 @@ import sqlite3
 import tempfile
 
 from . import sources
-from .core import reader
+from .core import SPLIT_COLUMNS, reader
 from .diagnose import DEFAULT_WEIGHTS, usage_known, weighted
 
 # GenAI conventions moved out of semantic-conventions into their own repo; attribute names below follow this release.
@@ -23,7 +23,7 @@ FORMATS = ('csv', 'jsonl', 'otlp-json')
 COLUMNS = ('profile', 'event_id', 'session_id', 'turn_id', 'kind', 'outcome', 'provider', 'model', 'api_mode', 'aux_task',
            'started_at', 'started_at_epoch', 'ended_at', 'ended_at_epoch', 'duration_ms', 'retry_count', 'error_type',
            'status_code', 'input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_tokens',
-           'reasoning_tokens', 'weighted')
+           'reasoning_tokens', 'weighted', 'cache_write_5m_tokens', 'cache_write_1h_tokens')
 TOKENS = ('input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_tokens')
 
 
@@ -62,7 +62,9 @@ def record(row, include_ids=False):
             'started_at': _iso(s), 'started_at_epoch': s, 'ended_at': _iso(e), 'ended_at_epoch': e,
             'duration_ms': None if s is None or e is None else round((e - s) * 1000),
             **{k: row[k] for k in ('retry_count', 'error_type', 'status_code', *TOKENS, 'reasoning_tokens')},
-            'weighted': round(sum(weighted(row, DEFAULT_WEIGHTS).values()), 3) if usage_known(row) else None}
+            'weighted': round(sum(weighted(row, DEFAULT_WEIGHTS).values()), 3) if usage_known(row) else None,
+            # NULL = the cache-write TTL split is unknown (a ledger from before schema 4 has no such columns)
+            **{k: row.get(k) for k in SPLIT_COLUMNS}}
 
 
 def _hex(row, salt, n):
@@ -98,7 +100,9 @@ def span(row, include_ids=False):
              ('tokenscope.kind', row['kind']), ('tokenscope.outcome', row['outcome']),
              ('tokenscope.api_mode', row['api_mode']), ('tokenscope.aux_task', row['aux_task']),
              ('tokenscope.retry_count', row['retry_count']), ('tokenscope.reasoning_tokens', row['reasoning_tokens']),
-             ('tokenscope.weighted_units', rec['weighted'])]
+             ('tokenscope.weighted_units', rec['weighted']),
+             ('tokenscope.cache_write_5m_tokens', rec['cache_write_5m_tokens']),
+             ('tokenscope.cache_write_1h_tokens', rec['cache_write_1h_tokens'])]
     s = row['started_at']
     return {'traceId': _hex(row, 'trace', 32), 'spanId': _hex(row, 'span', 16),
             'name': f"chat {row['model']}" if row['model'] else 'chat', 'kind': 3,  # SPAN_KIND_CLIENT

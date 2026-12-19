@@ -18,8 +18,8 @@ from pathlib import Path
 
 # Nothing from the optional cache-bust module: an error there must not stop request rows being recorded.
 from .core import (HEALTH_RESERVE, Fingerprint, FingerprintPurge, LedgerFull, LedgerTooNew, add_health, admit,
-                   connect_writer, insert, insert_fingerprint, maintain, max_ledger_bytes, project, purge_fingerprints,
-                   retention_window, runtime_setting, sweep_timing, writer_transaction)
+                   connect_writer, error_text, insert, insert_fingerprint, maintain, max_ledger_bytes, project,
+                   purge_fingerprints, retention_window, runtime_setting, set_meta, sweep_timing, writer_transaction)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +52,7 @@ class Observer:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._counts = Counter({'worker_starts': 1})
+        self._errors = {}  # meta name -> last error text, saved to ledger_meta with the next successful write
         self._db = None
         self._warned = False
         self._too_new = False
@@ -159,6 +160,7 @@ class Observer:
     def _write(self, row):
         with self._lock:
             pending = self._counts.copy()
+            errors = dict(self._errors)
         if self._db is None:
             self.db_path = Path(self.db_path).resolve()
             self._db = connect_writer(self.db_path, max_bytes=self._max_bytes, retention_seconds=self._retention)
@@ -183,6 +185,7 @@ class Observer:
                 return
             if pending:
                 add_health(self._db, pending)
+                set_meta(self._db, errors)
             reserve = 0 if row is None else HEALTH_RESERVE
             if fingerprint:
                 reserve += int(self._max_bytes * FINGERPRINT_DISK_HEADROOM)
@@ -190,6 +193,9 @@ class Observer:
         with self._lock:
             self._counts.subtract(pending)
             self._counts = +self._counts
+            for name, text in errors.items():
+                if self._errors.get(name) == text:
+                    del self._errors[name]
         self._wrote = self._wrote or (row is not None and not fingerprint)
         self._warned = False
         self._last_busy_s = 0.0  # the ledger accepted a write, so an earlier busy flush no longer predicts one
@@ -241,6 +247,8 @@ class Observer:
                     return True
                 with self._lock:
                     if row is not None:
+                        if not tag:
+                            self._errors['last_write_error'] = error_text(error)
                         self._counts[tag + 'dropped'] += 1
                         self._counts[tag + ('disk_dropped' if disk else 'retry_exhausted' if busy else 'permanent')] += 1
                     if not disk and (row is not None or not self._warned):
@@ -269,6 +277,8 @@ class Observer:
             with self._lock:
                 # Another writer holding the lock only postpones housekeeping; nothing is lost.
                 self._counts['maintenance_deferred' if _busy(error) else 'maintenance_errors'] += 1
+                if not _busy(error):
+                    self._errors['last_maintenance_error'] = error_text(error)
             return True
 
     def _flush_health(self, until=None, *, warn=True):

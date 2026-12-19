@@ -72,7 +72,7 @@ def test_downgrade_old_writer_then_observer_sweeps_orphans(tmp_path):
     call(db, T0 + 10, first=T0 + 11)
     keep = rows(db)[1][0] if rows(db)[0][1] == T0 + 1 else rows(db)[0][0]
     with closing(sqlite3.connect(db)) as c:  # an older release on this ledger: positional insert, prune w/o timing
-        c.execute(f"INSERT INTO requests VALUES ({','.join('?' * 21)})",
+        c.execute(f"INSERT INTO requests ({', '.join(core.REQUEST_COLUMNS)}) VALUES ({','.join('?' * 21)})",
                   ('old', 'r-old', 'main', 'success', 's', None, None, 'p', 'm1', None, None, T0 + 20, T0 + 21, 0,
                    None, None, 1, 1, 0, 0, 0))
         gone = c.execute('SELECT event_id FROM request_timing WHERE first_chunk_at = ?', (T0 + 1,)).fetchone()[0]

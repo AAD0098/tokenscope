@@ -13,14 +13,14 @@ import uuid
 from contextlib import closing, contextmanager, suppress
 
 from . import sources
-from .core import (HEALTH_RESERVE, TOKEN_FIELDS, LedgerTooNew, Request, _integer, _timestamp, admit, connect_writer,
+from .core import (HEALTH_RESERVE, SPLIT_COLUMNS, TOKEN_FIELDS, LedgerTooNew, Request, _integer, _timestamp, admit, connect_writer,
                    identifier, insert, maintain, max_ledger_bytes, retention_window, writer_transaction)
 
 SCHEMA = 'tokenscope.usage.v1'
 IDENTIFIERS = ('event_id', 'request_id', 'provider', 'model', 'api_mode', 'session_id', 'turn_id', 'error_type',
                'finish_reason')
 FIELDS = frozenset({'schema', 'agent', 'outcome', 'kind', 'started_at', 'ended_at', 'first_chunk_at', 'retry_count',
-                    'status_code', *IDENTIFIERS, *TOKEN_FIELDS})
+                    'status_code', *IDENTIFIERS, *TOKEN_FIELDS, *SPLIT_COLUMNS})
 REQUIRED = ('agent', 'event_id', 'outcome', 'started_at')
 LEDGER_OUTCOME = {'success': 'success', 'failure': 'failed'}
 
@@ -65,7 +65,7 @@ def validate(event):
         out[name] = _get(event, name, identifier, 'an identifier (letters, digits, _.:/@+-, max 256, no spaces)')
     for name in ('started_at', 'ended_at', 'first_chunk_at'):
         out[name] = _get(event, name, _timestamp, 'epoch seconds')
-    for name in ('retry_count', 'status_code', *TOKEN_FIELDS):
+    for name in ('retry_count', 'status_code', *TOKEN_FIELDS, *SPLIT_COLUMNS):
         out[name] = _get(event, name, _integer, 'an integer between 0 and 2147483647')
     out['request_id'] = out['request_id'] or out['event_id']
     _check_consistent(out)
@@ -89,6 +89,11 @@ def _check_consistent(e):
         raise ValueError('cached_input_tokens and cache_write_tokens must not exceed input_tokens')
     if total is not None and cached is not None and wrote is not None and cached + wrote > total:
         raise ValueError('cached_input_tokens + cache_write_tokens must not exceed input_tokens')
+    five, hour = (e[k] for k in SPLIT_COLUMNS)
+    if (five is None) != (hour is None):
+        raise ValueError('cache_write_5m_tokens and cache_write_1h_tokens must be given together or not at all')
+    if five is not None and (wrote is None or five + hour != wrote):
+        raise ValueError('cache_write_5m_tokens + cache_write_1h_tokens must equal cache_write_tokens')
     if out is not None and reasoning is not None and reasoning > out:
         raise ValueError('reasoning_tokens must not exceed output_tokens')
 
@@ -98,6 +103,8 @@ def _row(e):
     row = Request((e['event_id'], e['request_id'], e['kind'], LEDGER_OUTCOME[e['outcome']], e['session_id'],
                    e['turn_id'], None, e['provider'], e['model'], e['api_mode'], None, e['started_at'], e['ended_at'],
                    e['retry_count'], e['error_type'], e['status_code'], *(e[k] for k in TOKEN_FIELDS)))
+    if any(e[k] is not None for k in SPLIT_COLUMNS):
+        row.split = tuple(e[k] for k in SPLIT_COLUMNS)
     if e['kind'] == 'main' and (e['first_chunk_at'] is not None or e['finish_reason'] is not None):
         row.timing = (e['first_chunk_at'], e['finish_reason'])
     return row

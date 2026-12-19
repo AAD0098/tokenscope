@@ -124,6 +124,12 @@ def _int(v):
 
 
 PARTS = ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')
+SPLIT = ('ephemeral_5m_input_tokens', 'ephemeral_1h_input_tokens')  # under usage.cache_creation: the write's TTL split
+
+
+def _split(usage):
+    cc = usage.get('cache_creation')
+    return [_int(cc.get(k)) for k in SPLIT] if type(cc) is dict else [None, None]
 
 
 def _event(obj, ts):
@@ -133,7 +139,8 @@ def _event(obj, ts):
     rid, mid = _s(obj.get('requestId')), _s(msg.get('id'))
     digest = hashlib.sha256(f'{rid or ""}\n{mid or ""}'.encode()).hexdigest()[:32]
     return {'event_id': f'cc-{digest}', 'model': _s(msg.get('model')), 'session_id': _s(obj.get('sessionId')),
-            'started_at': ts, 'output_tokens': _int(usage.get('output_tokens')), '_p': [_int(usage.get(k)) for k in PARTS]}
+            'started_at': ts, 'output_tokens': _int(usage.get('output_tokens')), '_p': [_int(usage.get(k)) for k in PARTS],
+            '_w': _split(usage)}
 
 
 def _merge(old, e):
@@ -143,15 +150,18 @@ def _merge(old, e):
     if (e['output_tokens'] or 0) > (old['output_tokens'] or 0):
         old['output_tokens'] = e['output_tokens']
     old['_p'] = [a if a is not None else b for a, b in zip(old['_p'], e['_p'])]
+    old['_w'] = [a if a is not None else b for a, b in zip(old['_w'], e['_w'])]
     for k in ('model', 'session_id'):
         old[k] = old[k] if old[k] is not None else e[k]
 
 
 def _final(e):
-    parts = e.pop('_p')
+    parts, split = e.pop('_p'), e.pop('_w')
+    if None in split or parts[2] is None or sum(split) != parts[2]:
+        split = [None, None]  # a half split, or one that does not add up to a known total, is not trusted; the total stays
     return {'agent': AGENT, 'outcome': 'success', 'provider': 'anthropic', **e,
             'input_tokens': None if None in parts else sum(parts), 'cached_input_tokens': parts[1],
-            'cache_write_tokens': parts[2]}
+            'cache_write_tokens': parts[2], 'cache_write_5m_tokens': split[0], 'cache_write_1h_tokens': split[1]}
 
 
 def _file_events(path, skipped, found):
@@ -233,14 +243,20 @@ def ingest(claude_dir, home=None, since_days=None, dry_run=False, now=None):
 # A stored response is only ever completed, never rewritten: output_tokens grows while a response streams, so a larger
 # value is the more complete one. The input group (total, cache read, cache write) is filled only as a whole and only
 # when the stored total is unknown, so a known total never gains parts that do not add up to it. Nothing is lowered
-# and no row is added: re-running ingest stays idempotent and an older copy of a transcript cannot undo a later run.
+# and no row is added: a stored row whose cache-write split is unknown gains it when the transcript's two parts add up to
+# the stored total (a NULL part makes the sum NULL, so nothing matches). Re-running ingest stays idempotent and an older copy of a transcript cannot undo a later run.
 _UPGRADE = """UPDATE requests SET
     output_tokens = CASE WHEN :out IS NOT NULL AND (output_tokens IS NULL OR output_tokens < :out) THEN :out ELSE output_tokens END,
     input_tokens = CASE WHEN input_tokens IS NULL THEN :inp ELSE input_tokens END,
     cached_input_tokens = CASE WHEN input_tokens IS NULL THEN :cached ELSE cached_input_tokens END,
-    cache_write_tokens = CASE WHEN input_tokens IS NULL THEN :write ELSE cache_write_tokens END
+    cache_write_tokens = CASE WHEN input_tokens IS NULL THEN :write ELSE cache_write_tokens END,
+    cache_write_5m_tokens = CASE WHEN cache_write_5m_tokens IS NULL AND cache_write_1h_tokens IS NULL
+                                 AND (CASE WHEN input_tokens IS NULL THEN :write ELSE cache_write_tokens END) = :w5 + :w1 THEN :w5 ELSE cache_write_5m_tokens END,
+    cache_write_1h_tokens = CASE WHEN cache_write_5m_tokens IS NULL AND cache_write_1h_tokens IS NULL
+                                 AND (CASE WHEN input_tokens IS NULL THEN :write ELSE cache_write_tokens END) = :w5 + :w1 THEN :w1 ELSE cache_write_1h_tokens END
 WHERE event_id = :id AND ((:out IS NOT NULL AND (output_tokens IS NULL OR output_tokens < :out))
-    OR (input_tokens IS NULL AND :inp IS NOT NULL))"""
+    OR (input_tokens IS NULL AND :inp IS NOT NULL)
+    OR (cache_write_5m_tokens IS NULL AND cache_write_1h_tokens IS NULL AND (CASE WHEN input_tokens IS NULL THEN :write ELSE cache_write_tokens END) = :w5 + :w1))"""
 _UPGRADE_BATCH = 500  # statements per transaction: a re-ingest of a long history never holds the writer lock long
 
 
@@ -257,7 +273,8 @@ def _upgrade(events, home):
         except ValueError:
             continue
         params.append({'id': e['event_id'], 'out': e['output_tokens'], 'inp': e['input_tokens'],
-                       'cached': e['cached_input_tokens'], 'write': e['cache_write_tokens']})
+                       'cached': e['cached_input_tokens'], 'write': e['cache_write_tokens'],
+                       'w5': e['cache_write_5m_tokens'], 'w1': e['cache_write_1h_tokens']})
     if not params:
         return 0
     changed, max_bytes = 0, sdk.max_ledger_bytes()

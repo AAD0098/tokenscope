@@ -24,7 +24,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from statistics import median
 
 from . import anomalies, attrib, experiment, latency, outcomes, sources
-from .core import identifier
+from .core import identifier, taskkill_tree
 from .diagnose import DEFAULT_WEIGHTS, LABEL, usage_known
 from .export import write_atomic
 
@@ -122,8 +122,7 @@ def _kill(proc):
         if os.name == 'posix':
             os.killpg(proc.pid, signal.SIGKILL)
         else:
-            subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=10)
+            taskkill_tree(proc.pid)
     except (OSError, subprocess.TimeoutExpired):
         pass
     proc.kill()

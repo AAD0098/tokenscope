@@ -74,7 +74,7 @@ def test_missing_required():
 def test_missing_tokens_are_null_not_zero(tmp_path):
     sdk.record(ev(input_tokens=0), tmp_path)
     (row,) = rows(tmp_path)
-    assert row[16] == 0 and row[17:] == (None, None, None, None)
+    assert row[16] == 0 and row[17:] == (None,) * 6  # four token fields and the two split columns
 
 
 def test_layout_idempotent_and_timing(tmp_path):

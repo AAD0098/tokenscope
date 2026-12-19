@@ -78,7 +78,7 @@ def _old_ledger(path, schema, now):
 
 def _snapshot(path):
     with core.reader(path) as db:
-        return (sorted(tuple(r) for r in db.execute('SELECT * FROM requests')),
+        return (sorted(tuple(r) for r in db.execute(f"SELECT {', '.join(core.REQUEST_COLUMNS)} FROM requests")),
                 dict(db.execute('SELECT name, count FROM observer_health')),
                 db.execute('SELECT * FROM task_bindings').fetchall())
 
@@ -236,7 +236,7 @@ CREATE TABLE IF NOT EXISTS request_timing (event_id TEXT PRIMARY KEY, first_chun
 FROZEN = [SCHEMA_BASELINE, SCHEMA_RETENTION, SCHEMA_CACHE_FINGERPRINTS, SCHEMA_FINGERPRINTS_TIMING]
 FROZEN_IDS = ['baseline', 'retention', 'draft-fingerprints', 'fingerprints-timing']
 # The steps an unversioned ledger of each schema is missing (core.UPGRADE_STEPS numbers).
-STEPS_NEEDED = [[2, 3], [3], [3], []]
+STEPS_NEEDED = [[2, 3, 4], [3, 4], [3, 4], [4]]
 
 
 def _version(path):
@@ -275,7 +275,7 @@ def test_fresh_ledger_is_created_at_the_current_version_and_reopen_is_a_noop(tmp
     ran = _count_steps(monkeypatch)
     core.connect_writer(path).close()
     assert _version(path) == core.LEDGER_SCHEMA_VERSION == max(n for n, _ in core.UPGRADE_STEPS)
-    assert ran == [1, 2, 3]
+    assert ran == [1, 2, 3, 4]
     ran.clear()
     before = path.read_bytes()
     core.connect_writer(path).close()
@@ -297,7 +297,7 @@ def test_a_second_opener_arriving_mid_upgrade_applies_no_step_twice(tmp_path, mo
         return real(db)
     monkeypatch.setattr(core, 'writer_transaction', racing)
     core.connect_writer(path).close()
-    assert raced and ran == [2, 3]  # each once, by the rival
+    assert raced and ran == [2, 3, 4]  # each once, by the rival
     assert _version(path) == core.LEDGER_SCHEMA_VERSION
     with core.reader(path) as db:
         assert db.execute('SELECT count(*) FROM ledger_retention').fetchone()[0] == 1
@@ -367,8 +367,8 @@ def test_cachebust_off_on_a_newer_ledger_says_to_upgrade_not_retention(tmp_path)
 
 
 def test_v3_ledger_gains_the_started_at_index_without_a_version_bump_and_reads_use_it(tmp_path, monkeypatch):
-    """A ledger stamped 3 by 0.8.x opens with no upgrade step, keeps every row and its version (so 0.8.x still opens
-    it), and gains requests_started: the window and latest-call reads become index searches, not a scan and a sort."""
+    """A ledger stamped 3 by 0.8.x gets only step 4 (the cache-write split columns), keeps every row, and gains
+    requests_started without that index being a step of its own: the window and latest-call reads become index searches, not a scan and a sort."""
     path = tmp_path / 'ledger.sqlite3'
     _old_ledger(path, SCHEMA_FINGERPRINTS_TIMING, time.time())
     with closing(sqlite3.connect(path)) as db:
@@ -376,7 +376,7 @@ def test_v3_ledger_gains_the_started_at_index_without_a_version_bump_and_reads_u
     before = _snapshot(path)
     ran = _count_steps(monkeypatch)
     core.connect_writer(path).close()
-    assert ran == [] and _version(path) == 3 == core.LEDGER_SCHEMA_VERSION
+    assert ran == [4] and _version(path) == 4 == core.LEDGER_SCHEMA_VERSION
     assert _snapshot(path) == before
     with core.reader(path) as db:
         plans = [' '.join(r[-1] for r in db.execute('EXPLAIN QUERY PLAN ' + q)) for q in (
@@ -392,7 +392,7 @@ def test_request_index_is_never_built_past_the_disk_budget_and_is_retried(tmp_pa
     path = tmp_path / 'ledger.sqlite3'
     db = core.connect_writer(path)
     db.execute('DROP INDEX requests_started')
-    db.executemany(f"INSERT INTO requests VALUES ({','.join('?' * 21)})",
+    db.executemany(f"INSERT INTO requests ({', '.join(core.REQUEST_COLUMNS)}) VALUES ({','.join('?' * 21)})",
                    [(f'e{i}', f'r{i}', 'main', 'success', 's', None, None, 'p', 'm', None, None, 1000.0 + i, 1001.0 + i,
                      0, None, None, 1, 1, 1, 0, None) for i in range(4000)])
     db.commit()

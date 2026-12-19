@@ -12,6 +12,7 @@ DEFAULT_WEIGHTS = {'uncached': 1.0, 'cache_read': 0.1, 'cache_write': 1.25, 'out
 THRESHOLDS = (150_000, 200_000, 300_000)
 GAP_BUCKETS = (('<=5min', 300), ('5-60min', 3600), ('>1h', None))
 LABEL = 'proxy, not billing'
+TTL_1H_WEIGHT = 2.0  # a 1h cache write costs 2x base input (a 5m one, DEFAULT_WEIGHTS['cache_write'], 1.25x); opt-in
 
 
 def state_sessions(state_db):
@@ -67,12 +68,19 @@ def usage_known(row):
     return row.get('input_tokens') is not None and row.get('output_tokens') is not None
 
 
-def weighted(row, weights, mult=1.0):
+def weighted(row, weights, mult=1.0, ttl_split=False):
+    """Weighted units per bucket. Cache writes are one flat weight unless ``ttl_split`` is set and the row's 5m/1h split
+    is known: then the 1h part weighs TTL_1H_WEIGHT. A row with an unknown split stays flat either way."""
     n = lambda k: row[k] or 0
     read, write = n('cached_input_tokens'), n('cache_write_tokens')
     parts = {'uncached': max(n('input_tokens') - read - write, 0), 'cache_read': read,
              'cache_write': write, 'output': n('output_tokens')}
-    return {k: v * weights[k] * mult for k, v in parts.items()}
+    out = {k: v * weights[k] * mult for k, v in parts.items()}
+    if ttl_split:
+        five, hour = row.get('cache_write_5m_tokens'), row.get('cache_write_1h_tokens')
+        if five is not None and hour is not None:
+            out['cache_write'] = (five * weights['cache_write'] + hour * weights.get('cache_write_1h', TTL_1H_WEIGHT)) * mult
+    return out
 
 
 def _bucket(gap):
@@ -86,8 +94,8 @@ def _sid(session_id):
     return hashlib.sha256(session_id.encode()).hexdigest()[:8]
 
 
-def diagnose(db_path, state_db=None, weights=None, multipliers=None, cap=200_000, rebuild_min=30_000):
-    weights = {**DEFAULT_WEIGHTS, **(weights or {})}
+def diagnose(db_path, state_db=None, weights=None, multipliers=None, cap=200_000, rebuild_min=30_000, ttl_split=False):
+    weights = {**DEFAULT_WEIGHTS, **({'cache_write_1h': TTL_1H_WEIGHT} if ttl_split else {}), **(weights or {})}
     models, parents, state_status = state_sessions(state_db) if state_db else ({}, {}, None)
     with reader(db_path) as db:
         if db is None:
@@ -99,9 +107,11 @@ def diagnose(db_path, state_db=None, weights=None, multipliers=None, cap=200_000
         if r['model'] is None and r['session_id'] in models:
             r['model'], resolved = models[r['session_id']], resolved + 1
     by_model, total = defaultdict(lambda: defaultdict(float)), defaultdict(float)
+    writers = [r for r in rows if r['cache_write_tokens']]  # rows where the 5m/1h split matters
+    known = sum(r['cache_write_5m_tokens'] is not None and r['cache_write_1h_tokens'] is not None for r in writers)
     for r in rows:
         name = r['model'] or 'unknown'
-        for k, v in weighted(r, weights, _multiplier(r['model'], multipliers)).items():
+        for k, v in weighted(r, weights, _multiplier(r['model'], multipliers), ttl_split).items():
             by_model[name][k] += v
             total[k] += v
         by_model[name]['raw_input_tokens'] += r['input_tokens'] or 0
@@ -145,6 +155,9 @@ def diagnose(db_path, state_db=None, weights=None, multipliers=None, cap=200_000
     report_sessions.sort(key=lambda s: -s['peak_context'])
     return {
         'weighted_units': {'label': LABEL, 'weights': weights, 'model_multipliers': multipliers or {},
+                           **({'cache_write_ttl_split': {
+                               '1h_weight': weights['cache_write_1h'], 'rows_with_cache_writes': len(writers),
+                               'rows_split_known': known, 'rows_flat': len(writers) - known}} if ttl_split else {}),
                            'total': round(sum(total.values())),
                            'share': {k: round(v / grand, 3) for k, v in total.items()},
                            'by_model': {m: {k: round(v) for k, v in d.items()} for m, d in by_model.items()}},

@@ -24,6 +24,7 @@ One JSON object per LLM call. Unknown keys are rejected. A missing field is stor
 | `cached_input_tokens` | no | Part of `input_tokens` read from cache |
 | `cache_write_tokens` | no | Part of `input_tokens` written to cache |
 | `reasoning_tokens` | no | Part of `output_tokens` |
+| `cache_write_5m_tokens`, `cache_write_1h_tokens` | no | The cache-write TTL split (a 1h write costs more than a 5m one). Omit when unknown: NULL is stored, never 0. When `cache_write_tokens` is also given, a given part must not exceed it and both parts must add up to it |
 | `finish_reason` | no | Identifier; `kind` main only, as is `first_chunk_at` |
 
 Providers that report uncached input separately (for example Anthropic's `input_tokens`) must send `uncached + cache_read + cache_write` as `input_tokens`. Inconsistent values (cache tokens above the total, `ended_at` before `started_at`, ...) are rejected, never fixed up. Integers are 0 to 2147483647.

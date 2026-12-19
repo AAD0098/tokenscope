@@ -25,7 +25,7 @@ Event, session and turn ids are replaced by 8-hex-character SHA-256 prefixes (th
 
 `profile, event_id, session_id, turn_id, kind, outcome, provider, model, api_mode, aux_task, started_at,
 started_at_epoch, ended_at, ended_at_epoch, duration_ms, retry_count, error_type, status_code, input_tokens,
-output_tokens, cached_input_tokens, cache_write_tokens, reasoning_tokens, weighted`
+output_tokens, cached_input_tokens, cache_write_tokens, reasoning_tokens, weighted, cache_write_5m_tokens, cache_write_1h_tokens` (the last two are empty/null when the TTL split is unknown; they are appended so existing column positions do not move)
 
 - `started_at` / `ended_at` are ISO-8601 UTC; the `_epoch` columns are Unix seconds.
 - Unknown is not zero: a NULL stays an empty CSV cell, or `null` in JSONL.

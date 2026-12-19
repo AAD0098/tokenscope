@@ -18,8 +18,9 @@ HOOKS = ('post_api_request', 'api_request_error', 'post_auxiliary_call')
 #   1  baseline: requests, task_bindings, observer_health
 #   2  receipt-time retention: request_receipts, its index, ledger_retention
 #   3  cache_fingerprints (with its later columns and expiry index) and request_timing
+#   4  requests.cache_write_5m_tokens / cache_write_1h_tokens (NULL = TTL split unknown) and ledger_meta
 # A ledger from before versioning reads 0; its real tables decide where it stands (_inferred_version).
-LEDGER_SCHEMA_VERSION = 3
+LEDGER_SCHEMA_VERSION = 4
 # Per-step DDL, frozen once released (see UPGRADE_STEPS); SCHEMA is composed from it, so SCHEMA cannot be edited
 # without editing a released step.
 SCHEMA_V1 = '''
@@ -68,6 +69,15 @@ REQUEST_TIMING = '''CREATE TABLE IF NOT EXISTS request_timing (
 # Not a numbered schema step: it changes no row or column, every reader is correct with or without it (SQLite plans
 # either way), and a version bump would make an older tokenscope refuse the ledger. It is built only when the disk
 # budget admits it (ensure_request_index), so it never pushes a full ledger past TOKENSCOPE_MAX_BYTES.
+# Schema 4: the cache-write TTL split (a 1h write costs more than a 5m one) and a small key/value table for the last
+# error text of the writer counters. The split columns are NULL when unknown, never 0; when both are known they add up
+# to `cache_write_tokens`, which stays the total. Added with ALTER TABLE, so the 21-column positional INSERT of earlier
+# releases would fail on a v4 ledger: they refuse it first (the version guard), and `insert` below names its columns.
+SPLIT_COLUMNS = ('cache_write_5m_tokens', 'cache_write_1h_tokens')
+LEDGER_META = 'CREATE TABLE IF NOT EXISTS ledger_meta (name TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID'
+REQUEST_COLUMNS = ('event_id', 'request_id', 'kind', 'outcome', 'session_id', 'turn_id', 'hermes_task_id', 'provider',
+                   'model', 'api_mode', 'aux_task', 'started_at', 'ended_at', 'retry_count', 'error_type', 'status_code',
+                   'input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_tokens', 'reasoning_tokens')
 REQUEST_INDEX = 'CREATE INDEX IF NOT EXISTS requests_started ON requests(started_at)'
 REQUEST_INDEX_BYTES_PER_ROW = 48  # measured ~42 (8-byte REAL key + rowid + cell overhead); rounded up
 
@@ -76,6 +86,7 @@ class Request(tuple):
     """A ``requests`` row. ``timing`` is its ``(first_chunk_at, finish_reason)`` for ``request_timing``, or None when
     the hook did not report stream timing (auxiliary and failed calls, or a Hermes without ``first_chunk_at``)."""
     timing = None
+    split = None  # (cache_write_5m_tokens, cache_write_1h_tokens) when the source reported the TTL split, else None
 
 
 class Fingerprint(tuple):
@@ -137,6 +148,8 @@ def project(hook, payload):
         identifier(payload.get(k)) for k in
         ('session_id', 'turn_id', 'task_id', 'provider', 'model', 'api_mode', 'aux_task')
     )
+    if model is None:  # Hermes also reports the model the response names; better than leaving the row to a state.db join
+        model = identifier(payload.get('response_model'))
     error = payload.get('error')
     aux = hook == 'post_auxiliary_call'
     failed = hook == 'api_request_error' or (aux and error is not None)
@@ -187,6 +200,13 @@ def max_ledger_bytes():
 
 def retention_window():
     return runtime_setting('TOKENSCOPE_RETENTION_SECONDS', 7 * 86400, 1, 3650 * 86400)
+
+
+def study_mode():
+    """Opt-in (``TOKENSCOPE_STUDY=1``): no time-based pruning, so a study keeps its data. The size ceiling
+    (TOKENSCOPE_MAX_BYTES) still applies: a full ledger refuses new rows (`doctor` warns) rather than grow without
+    bound. Off unless the variable is exactly ``1``; the default retention is unchanged."""
+    return os.environ.get('TOKENSCOPE_STUDY') == '1'
 
 
 class LedgerFull(sqlite3.DatabaseError):
@@ -279,7 +299,7 @@ def connect_writer(db_path, *, max_bytes=None, retention_seconds=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists() and ledger_bytes(path) + 256 * 1024 > max_bytes:
         raise LedgerFull('TokenScope ledger disk budget exhausted')
-    db = sqlite3.connect(path, timeout=WRITER_TIMEOUT)
+    db = sqlite3.connect(path, timeout=WRITER_TIMEOUT, factory=_Connection)
     try:
         # First, before any pragma or write that could touch a ledger from a newer tokenscope.
         if (version := _ledger_version(db)) > LEDGER_SCHEMA_VERSION:
@@ -365,9 +385,17 @@ def _step_fingerprints(db, retention_seconds):
     _migrate_fingerprints(db)  # looked up at call time, so a test can swap it
 
 
+def _step_split(db, retention_seconds):
+    columns = {r[1] for r in db.execute('PRAGMA table_info(requests)')}
+    for name in SPLIT_COLUMNS:
+        if name not in columns:
+            db.execute(f'ALTER TABLE requests ADD COLUMN {name} INTEGER')
+    db.execute(LEDGER_META)
+
+
 # Ordered and idempotent: each step is safe to run on a ledger that already has its tables. Never edit a released
 # step or its DDL constant: add a new numbered step instead, or ledgers upgraded earlier and later will differ.
-UPGRADE_STEPS = ((1, _step_baseline), (2, _step_retention), (3, _step_fingerprints))
+UPGRADE_STEPS = ((1, _step_baseline), (2, _step_retention), (3, _step_fingerprints), (4, _step_split))
 
 
 def _inferred_version(db):
@@ -422,9 +450,29 @@ def purge_fingerprints(db, key_id):
     return db.execute('DELETE FROM cache_fingerprints WHERE key_id = ?', (key_id,)).rowcount
 
 
+class _Connection(sqlite3.Connection):
+    has_split = False  # set once the split columns are seen (a column never goes away)
+
+
+def _has_split(db):
+    """Only a positive answer is cached, on a connection from connect_writer: if this open's migration failed the
+    columns are absent and the check repeats, so a failed migration is never mistaken for a present column."""
+    if getattr(db, 'has_split', False):
+        return True
+    found = {r[1] for r in db.execute('PRAGMA table_info(requests)')} >= set(SPLIT_COLUMNS)
+    if found and isinstance(db, _Connection):
+        db.has_split = True
+    return found
+
+
 def insert(db, row, retention_seconds):
-    placeholders = ','.join('?' for _ in row)
-    if not db.execute(f'INSERT INTO requests VALUES ({placeholders}) ON CONFLICT(event_id) DO NOTHING', row).rowcount:
+    columns, values = REQUEST_COLUMNS, tuple(row)
+    split = getattr(row, 'split', None)
+    if split is not None and _has_split(db):  # absent only if this open's migration failed: the split is then dropped
+        columns, values = columns + SPLIT_COLUMNS, values + tuple(split)
+    sql = (f"INSERT INTO requests ({', '.join(columns)}) VALUES ({','.join('?' for _ in columns)}) "
+           'ON CONFLICT(event_id) DO NOTHING')
+    if not db.execute(sql, values).rowcount:
         return False
     db.execute('INSERT INTO request_receipts VALUES (?, ?)', (row[0], time.time() + retention_seconds))
     timing = getattr(row, 'timing', None)
@@ -436,6 +484,42 @@ def insert(db, row, retention_seconds):
 def add_health(db, counts):
     db.executemany('''INSERT INTO observer_health VALUES (?, ?)
         ON CONFLICT(name) DO UPDATE SET count = count + excluded.count''', counts.items())
+
+
+def taskkill_tree(pid):
+    """Windows: force-kill ``pid`` and its descendants. Runs System32's taskkill by absolute path: a bare name is
+    searched in the current directory first, where a repository could plant its own taskkill.exe."""
+    import subprocess  # local: core loads in every Hermes process; this runs only after a probe timed out
+
+    exe = os.path.join(os.environ.get('SystemRoot') or r'C:\Windows', 'System32', 'taskkill.exe')
+    subprocess.run([exe, '/T', '/F', '/PID', str(pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, check=False, timeout=10)
+
+
+ERROR_TEXT_MAX = 200
+_PATH = re.compile('|'.join((
+    r"""(['"])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|\.{0,2}[\\/]|[\w.-]+[\\/])[^'"]*\1""",  # quoted: to the closing quote, spaces and all
+    r"""[A-Za-z]:[\\/][^\s'"]*""",  # drive path
+    r"""\\\\[^\s'"]+""",  # UNC \\host\share\...
+    r"""~[\\/][^\s'"]*""",  # home-relative
+    r"""(?<![\w:])\.{0,2}[\\/][^\s'"]+""",  # rooted or ./ ../ POSIX path
+    # relative path with a separator: profiles\alice\x, or a/b/c (a lone a/b, as in "disk I/O", is prose)
+    r"""(?<![\w.-])[\w.-]+(?:\\|(?:/[^\s'"/]+){2})[^\s'"]*""",
+)))
+
+
+def error_text(error):
+    """``ClassName: message`` for the ledger meta table: paths (they carry user names) replaced first, then one line,
+    at most ERROR_TEXT_MAX characters (so a cut can never leave half a path). SQLite and OS error messages hold no
+    secrets; request data never reaches them."""
+    return f"{type(error).__name__}: {' '.join(_PATH.sub('<path>', str(error)).split())}"[:ERROR_TEXT_MAX]
+
+
+def set_meta(db, items):
+    """Store ``{name: value}`` in ledger_meta (skipped on a ledger whose v4 migration did not land)."""
+    if items and _has_table(db, 'ledger_meta'):
+        db.executemany('INSERT INTO ledger_meta VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value',
+                       items.items())
 
 
 # Expired rows pruned per housekeeping pass, so one pass holds the write lock only briefly.
@@ -463,12 +547,12 @@ def maintain(db, path, max_bytes):
     blocked = wal_pressing(db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone())
     now = time.time()
     with writer_transaction(db):
-        ids = db.execute('''SELECT event_id FROM request_receipts WHERE retain_until < ?
+        ids = [] if study_mode() else db.execute('''SELECT event_id FROM request_receipts WHERE retain_until < ?
                             ORDER BY retain_until LIMIT ?''', (now, PRUNE_BATCH)).fetchall()
         # A ledger whose retention row is missing (written by an older `tokenscope demo`) has no legacy deadline.
         row = db.execute('SELECT legacy_retain_until FROM ledger_retention').fetchone()
         legacy = row[0] if row else None
-        if not ids and legacy is not None and legacy < now:
+        if not ids and legacy is not None and legacy < now and not study_mode():
             ids = db.execute('''SELECT r.event_id FROM requests r WHERE NOT EXISTS
                 (SELECT 1 FROM request_receipts a WHERE a.event_id = r.event_id) LIMIT ?''', (PRUNE_BATCH,)).fetchall()
             if not ids:

@@ -31,7 +31,9 @@ BENIGN = ('unsupported event name', 'unsupported span', 'unsupported signal')  #
 SPAN_TOKENS = {'gen_ai.usage.input_tokens': 'input_tokens', 'gen_ai.usage.output_tokens': 'output_tokens',
                'gen_ai.usage.cache_read.input_tokens': 'cached_input_tokens',
                'gen_ai.usage.cache_write.input_tokens': 'cache_write_tokens',
-               'tokenscope.reasoning_tokens': 'reasoning_tokens'}
+               'tokenscope.reasoning_tokens': 'reasoning_tokens',
+               'tokenscope.cache_write_5m_tokens': 'cache_write_5m_tokens',
+               'tokenscope.cache_write_1h_tokens': 'cache_write_1h_tokens'}
 SPAN_KEYS = frozenset({'gen_ai.operation.name', 'gen_ai.provider.name', 'gen_ai.request.model',
                        'gen_ai.conversation.id', 'error.type', 'http.response.status_code', 'tokenscope.kind',
                        'tokenscope.api_mode', 'tokenscope.retry_count', *SPAN_TOKENS})
