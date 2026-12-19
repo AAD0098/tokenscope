@@ -51,7 +51,7 @@ Pick the line that matches you. Everything runs on your machine with the Python 
 | You use | Install | What you get |
 | --- | --- | --- |
 | **Hermes Agent** | `hermes plugins install bdaly3412/tokenscope --enable` | Live recording of every model call, the context alert, the dashboard and desktop tabs, `hermes tokenscope …` |
-| **Claude Code**, or nothing yet | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.9.0` (or the same with `pipx install`) | The `tokenscope` CLI: reports from Claude Code transcripts, OTLP files and the synthetic demo |
+| **Claude Code**, or nothing yet | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.10.0` (or the same with `pipx install`) | The `tokenscope` CLI: reports from Claude Code transcripts, OTLP files and the synthetic demo |
 | **A clone, to contribute** | see [Development](#development) | Both of the above, from source |
 
 The Python distribution is named **`tokenscope-ai`**, because `tokenscope` on PyPI is an unrelated project. The command, the import (`import tokenscope`) and the Hermes plugin are all `tokenscope`.

@@ -4,6 +4,8 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-19
+
 ### Added
 - Claude Code and Codex plugins (`plugins/claude-code`, `plugins/codex`) with self-hosted marketplaces (`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`): lifecycle hooks that refresh the ledger in the background, and `usage`, `context-waste`, `optimise` and `dashboard` skills. Not submitted to any directory; the Codex plugin has hooks and so is not eligible for OpenAI's public directory. See [docs/plugins.md](docs/plugins.md).
 - `tokenscope hook <claude-code|codex>`: the hooks' entry point. Starts one detached, single-flight, 60 s-debounced `ingest`, always exits 0, never blocks.
@@ -11,7 +13,7 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 - `tokenscope statusline`: a one-line Claude Code status line (context %, cache hit ratio, model, tokens in the last 24 h) with a 60 s cached ledger signal; `--print-config` prints the settings snippet and edits nothing. See [docs/statusline.md](docs/statusline.md).
 - `tokenscope init`: first-run onboarding. Finds Hermes ledgers, Claude Code transcripts and Codex sessions on this machine, ingests the last two with the same code as `ingest claude-code` / `ingest codex` (safe to repeat), and lists the next commands to run. `--dry-run` writes nothing, `--json` prints `tokenscope.init.v1`; a failure in one agent is reported on its own line. See [docs/quickstart.md](docs/quickstart.md).
 - `tokenscope ingest codex`: read-only, incremental ingestion of OpenAI Codex session files (`~/.codex`) as agent `codex`, with Codex-reported 5h/weekly plan windows shown by `tokenscope ingest codex`. See [docs/codex.md](docs/codex.md).
-- `tokenscope dashboard`: a standalone local web dashboard that does not need Hermes. Loopback-only, read-only, per-run URL token plus Host/Origin checks, strict CSP, no external requests; one page over all ledgers (Hermes profiles, Claude Code, Codex, SDK agents) with a source switcher, a ranked "what to look at" strip, measured-vs-estimate headline numbers, usage by agent and model, a daily trend that draws uncovered days as gaps, top sessions, context/cache and anomalies. Static files ship as package data. See [docs/dashboard-standalone.md](docs/dashboard-standalone.md).
+- `tokenscope dashboard`: a standalone local web dashboard that does not need Hermes. Loopback-only, read-only, per-run URL token plus Host/Origin checks, strict CSP, no external requests; one page over all ledgers (Hermes profiles, Claude Code, Codex, SDK agents) laid out most urgent first: a compact searchable agent picker (active agents first, the rest behind "Show all") next to the date range; an attention row with a context status (hand-off warning only for a live chat, always with when it was measured) and the top three findings as plain-English cards with the evidence, trade-offs and limits behind "Why am I seeing this?"; measured-vs-estimate headline numbers with weighted units labelled as relative usage, not a bill; a daily trend that draws uncovered days as gaps, with exact values in a table; the leading agents, models and sessions with every column behind "View all models" and "View session details"; and unusual activity that says "not enough history" instead of zero until something could be scored. Static files ship as package data. See [docs/dashboard-standalone.md](docs/dashboard-standalone.md).
 
 - Ledger schema 4 (instrument integrity): `requests.cache_write_5m_tokens` and `cache_write_1h_tokens`, the cache-write TTL split (NULL = unknown, never 0; `cache_write_tokens` stays the total and the parts add up to it), and a `ledger_meta` table. A 0.9 ledger upgrades in place on the next write; an older tokenscope refuses a v4 ledger. Filled by `ingest claude-code` (also completes already-stored rows on a re-run), `tokenscope record` / the SDK (`cache_write_5m_tokens`, `cache_write_1h_tokens`) and OTLP spans carrying `tokenscope.cache_write_5m_tokens` / `_1h_tokens`; carried by `export` (csv, jsonl, OTLP) as new trailing columns.
 - `tokenscope.prices`: an opt-in dated per-model price sheet with `price()` / `reprice_row()` in USD. Unverified entries or missing counters give None, never 0. No report uses it. See [docs/prices.md](docs/prices.md).
@@ -238,7 +240,8 @@ First public, self-installable release.
 
 - Observe-only ledger, reporting CLI, dashboard tab, desktop tab and context alert, validated in a three-day live pilot (2,214 of 2,214 calls captured). Manual-copy install only.
 
-[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/bdaly3412/tokenscope/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.10.0
 [0.9.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.9.0
 [0.8.1]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.8.1
 [0.8.0]: https://github.com/bdaly3412/tokenscope/releases/tag/v0.8.0

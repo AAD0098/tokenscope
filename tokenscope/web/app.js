@@ -76,9 +76,9 @@ async function api(route, extra = {}, signal) {
 
 // ---- section scaffolding ----
 const SECTIONS = {
-  look: document.getElementById('sec-look'), head: document.getElementById('sec-head'), usage: document.getElementById('sec-usage'),
-  trend: document.getElementById('sec-trend'), sessions: document.getElementById('sec-sessions'), context: document.getElementById('sec-context'),
-  anoms: document.getElementById('sec-anoms'),
+  ctx: document.getElementById('sec-ctx'), look: document.getElementById('sec-look'), head: document.getElementById('sec-head'),
+  usage: document.getElementById('sec-usage'), trend: document.getElementById('sec-trend'), sessions: document.getElementById('sec-sessions'),
+  context: document.getElementById('sec-context'), anoms: document.getElementById('sec-anoms'),
 };
 const bodyOf = (s) => (s === SECTIONS.head ? s : s.querySelector('.body'));
 
@@ -109,6 +109,13 @@ function problem(data, what, retry) {
   return box;
 }
 
+// A native <details> disclosure: keyboard-operable (Enter/Space on the summary) and announced as expanded/collapsed.
+function disclose(summaryText, ...kids) {
+  return el('details', 'more', el('summary', '', summaryText), el('div', 'more-body', ...kids));
+}
+const ago = (s) => (s == null ? null : s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`);
+const hhmm = (iso) => (iso ? iso.replace('T', ' ').slice(0, 16) + ' UTC' : 'unknown time');
+
 // One section: await its routes (shared per refresh through `get`), paint when they are in. The first route is the
 // section's own data and must be ok; the others only enrich it (null when they failed).
 function section(name, routes, render, what, get, ctl) {
@@ -125,87 +132,178 @@ function section(name, routes, render, what, get, ctl) {
   });
 }
 let oldest = 0;
-function noteAge(s) { oldest = Math.max(oldest, s); document.getElementById('age').textContent = `cached ${oldest}s ago`; }
+function noteAge(s) { oldest = Math.max(oldest, s); document.getElementById('age').textContent = `data cached ${oldest}s ago`; }
 
-// ---- sections ----
+// ---- attention: context status ----
+function meters(ctx, chats = ctx.chats) {
+  return el('div', 'meters', ...chats.map((c) => {
+    const mt = el('div', 'mt');
+    mt.setAttribute('role', 'meter'); mt.setAttribute('aria-valuemin', '0'); mt.setAttribute('aria-valuemax', String(c.cap)); mt.setAttribute('aria-valuenow', String(c.context_tokens));
+    mt.setAttribute('aria-label', `${label(c.profile)} context`);
+    mt.setAttribute('aria-valuetext', `${exact(c.context_tokens)} of ${exact(c.cap)} tokens, ${c.status}, measured ${ago(c.age_s) || 'at an unknown time'}`);
+    const fill = el('span', c.status === 'idle' ? 'old' : c.context_tokens >= ctx.handoff_soon ? 'hot' : '');
+    fill.style.width = Math.min(100, (100 * c.context_tokens) / c.cap) + '%';
+    mt.append(fill);
+    for (const t of [ctx.handoff_soon, ctx.handoff_now]) { const i = el('i'); i.style.left = (100 * t) / c.cap + '%'; i.setAttribute('aria-hidden', 'true'); mt.append(i); }
+    const when = c.age_s == null ? 'time unknown' : ago(c.age_s);
+    return el('div', 'meter' + (c.status === 'idle' ? ' idle' : ''), el('span', 'nm', label(c.profile) + (c.main ? ' (main)' : '')), mt,
+      el('span', 'num', `${compact(c.context_tokens)} / ${compact(c.cap)} \u00b7 ${c.status === 'idle' ? 'idle, old reading' : c.status} \u00b7 ${when}`));
+  }));
+}
+function renderCtx(ctx) {
+  const sec = SECTIONS.ctx;
+  const chats = ctx.chats || [];
+  const nodes = [];
+  if (!chats.length) {
+    nodes.push(el('p', 'lead quiet', 'No context reading for this scope'),
+      el('p', 'hint', 'Context size is read from Hermes chats only. Claude Code and Codex ledgers do not record a live context size.'));
+    return settle(sec, ...nodes);
+  }
+  const a = ctx.attention;
+  const live = chats.filter((c) => c.status !== 'idle');
+  let lead, cls, note;
+  if (a) {
+    cls = a.status === 'handoff now' ? 'lead warn now' : 'lead warn';
+    lead = `${a.status === 'handoff now' ? 'Hand off now' : 'Hand-off soon'}: ${label(a.profile)} chat`;
+    note = el('span', '', `${compact(a.context_tokens)} of ${compact(a.cap)} tokens (${a.pct}%). Measured ${ago(a.age_s)}, `, el('span', 'nw', hhmm(a.measured_at)), '.');
+  } else if (live.length) {
+    const top = live.reduce((m, c) => (c.context_tokens > m.context_tokens ? c : m));
+    cls = 'lead ok'; lead = 'No chat is near a hand-off';
+    note = el('span', '', `Largest active chat: ${label(top.profile)}, ${compact(top.context_tokens)} of ${compact(top.cap)} tokens (${top.pct}%). Measured ${ago(top.age_s)}, `, el('span', 'nw', hhmm(top.measured_at)), '.');
+  } else {
+    const last = chats.reduce((m, c) => (c.started_at > m.started_at ? c : m));
+    cls = 'lead quiet'; lead = 'No live reading';
+    note = `Every chat has been idle for over ${Math.round(ctx.stale_s / 3600)} h, so its size is not current. Last measured ${ago(last.age_s)} (${label(last.profile)}, ${hhmm(last.measured_at)}).`;
+  }
+  nodes.push(el('p', cls, lead), el('p', 'note', note));
+  const focus = a || (live.length ? live.reduce((m, c) => (c.context_tokens > m.context_tokens ? c : m)) : null);
+  if (focus) nodes.push(meters(ctx, [focus]));
+  if (a) nodes.push(el('p', 'do', el('b', '', 'Suggestion'), 'Start a fresh chat with a short hand-off note before the context fills up.'));
+  nodes.push(disclose(`Per-agent context and thresholds (${chats.length})`, meters(ctx),
+    el('p', 'hint', `Hand-off soon at ${compact(ctx.handoff_soon)} tokens, hand off now at ${compact(ctx.handoff_now)}, of a ${compact(ctx.cap)} context (the ticks on each bar). ` +
+      `A chat whose last call is over ${Math.round(ctx.stale_s / 3600)} h old is idle: its reading is shown but never raised as a warning. Measured from the ledger, not live from the agent.`)));
+  settle(sec, ...nodes);
+}
+
+// ---- attention: findings ----
 function renderLook(opt, rec) {
   const sec = SECTIONS.look;
-  const items = [];
-  const ctxRec = (rec.recommendations || []).find((r) => r.kind === 'context');
-  if (ctxRec) items.push({ title: ctxRec.title, level: ctxRec.confidence, impact: evidence(ctxRec.evidence), action: ctxRec.action });
-  for (const f of opt.findings || []) items.push({ title: f.title, level: f.evidence_level, impact: f.impact, action: f.action, risk: f.risk, scope: f.scope });
-  if (!(opt.findings || []).length) {
-    for (const r of (rec.recommendations || []).filter((r) => r.kind !== 'context')) items.push({ title: r.title, level: r.confidence, impact: evidence(r.evidence), action: r.action });
+  const items = (opt.findings || []).map((f) => ({ ...f, p: f.plain || { headline: f.title, observation: f.impact, evidence: titled(f.evidence_level), measured: f.evidence_level === 'observed' } }));
+  if (!items.length) {
+    for (const r of (rec.recommendations || []).filter((r) => r.kind !== 'context')) {
+      items.push({ p: { headline: r.title, observation: evidence(r.evidence), evidence: titled(r.confidence || 'estimate'), measured: r.confidence === 'measured' }, action: r.action });
+    }
   }
-  document.getElementById('look-meta').textContent = `last ${state.days} days \u00b7 rule-based \u00b7 nothing is changed for you`;
+  const shown = items.slice(0, 3);
+  document.getElementById('look-meta').textContent = items.length ? `${shown.length} of ${items.length} \u00b7 last ${state.days} days` : `last ${state.days} days`;
   if (!items.length) {
     return settle(sec, stateBox('Nothing stands out', opt.conclusion === 'abstain' || opt.status === 'ok'
-      ? 'No rule found a pattern strong enough to act on in this window. That is not proof there is nothing to fix: short or sparse history cannot support a finding.'
+      ? 'No rule found a pattern strong enough to act on in this window. That is not proof there is nothing to improve: short or sparse history cannot support a finding.'
       : 'No findings for this scope.'));
   }
   const list = el('ol', 'finds');
-  items.slice(0, 3).forEach((it, i) => {
-    const measured = ['measured', 'observed', 'experimentally_verified'].includes(it.level);
-    const c = el('div', 'fc', el('h3', '', it.title), el('div', 'ev', tag(measured ? 'm' : 'e', titled(it.level || 'estimate'))), el('div', 'impact', it.impact || ''),
-      el('p', 'do', el('b', '', 'DO'), it.action));
-    if (it.risk) c.append(el('p', 'risk', 'Trade-off: ' + it.risk));
-    const li = el('li', 'find', el('span', 'rank', String(i + 1)), c);
-    list.append(li);
+  shown.forEach((it) => {
+    const c = el('li', 'find', el('h4', '', it.p.headline));
+    if (it.p.observation) c.append(el('p', 'obs', it.p.observation));
+    c.append(el('div', 'ev', tag(it.p.measured ? 'm' : 'e', it.p.evidence)));
+    c.append(el('p', 'do', el('b', '', 'Suggestion'), it.action));
+    const why = [];
+    if (it.title && it.title !== it.p.headline) why.push(row('Rule', `${it.rule ? it.rule + ': ' : ''}${it.title}`));
+    if (it.impact && it.plain) why.push(row('Evidence', it.impact));
+    if (it.reason) why.push(row('Why it was raised', it.reason));
+    if (it.cause) why.push(row('Possible cause', it.cause));
+    if ((it.alternatives || []).length) why.push(row('Other explanations', it.alternatives.join(' \u00b7 ')));
+    if ((it.tradeoffs || []).length) why.push(row('Trade-offs', it.tradeoffs.join(' \u00b7 ')));
+    else if (it.risk) why.push(row('Trade-off', it.risk));
+    if (it.verify) why.push(row('How to check it worked', it.verify));
+    if ((it.limitations || []).length) why.push(row('Limits of this finding', it.limitations.join(' \u00b7 ')));
+    if (it.inspect) why.push(row('Look closer', el('code', 'cmd', it.inspect)));
+    if (why.length) c.append(disclose('Why am I seeing this?', el('dl', 'why', ...why)));
+    list.append(c);
   });
-  settle(sec, list);
+  const nodes = [list, el('p', 'hint order', opt.order || 'Ordered by strength of evidence. Sizes are not compared between cards.')];
+  if (items.length > 3) {
+    const rest = el('ul', 'list', ...items.slice(3).map((it) => el('li', '', el('span', 'num', '\u2022'), el('span', '', `${it.p.headline}${it.p.observation ? ' \u2014 ' + it.p.observation : ''}`))));
+    nodes.push(disclose(`View ${items.length - 3} more finding${items.length - 3 === 1 ? '' : 's'}`, rest));
+  }
+  settle(sec, ...nodes);
 }
+function row(k, v) { return el('div', 'wr', el('dt', '', k), el('dd', '', v)); }
 function evidence(ev) {
   return Object.entries(ev || {}).filter(([, v]) => typeof v === 'number' || typeof v === 'string')
     .map(([k, v]) => `${titled(k)} ${typeof v === 'number' ? compact(v) : v}`).join(' \u00b7 ');
 }
 
+// ---- overview ----
+function weightsText(models) {
+  const w = models.weights;
+  if (!w) return 'Weighted units add up input, output, cache-read and cache-write tokens with fixed weights.';
+  const part = (k, n) => `${n} \u00d7 ${titled(k).replace(/ tokens$/, '')}`;
+  return `Weighted units = ${Object.entries(w).map(([k, v]) => part(k, v)).join(' + ')} tokens${models.model_multipliers ? ', times any model multipliers you configured' : ''}. ` +
+    'They let you compare usage across days, agents and models. They are not a price, a bill or a saving.';
+}
 function renderHead(models, overview) {
   const t = models.totals, wk = overview && overview.week;
-  const unk = (n) => (n ? `${exact(n)} call${n === 1 ? '' : 's'} did not report this` : 'every call reported it');
-  const stat = (k, kind, value, note, extra) => {
-    const s = el('div', 'stat', el('div', 'k', el('span', '', k), tag(kind)), el('div', 'v', value), el('div', 'n', note));
-    if (extra) s.append(extra);
-    return s;
-  };
+  const unk = (n) => (!t.calls ? 'no calls in this window' : n ? `${exact(n)} call${n === 1 ? '' : 's'} did not report this` : 'every call reported it');
+  const stat = (k, kind, value, note, ...extra) => el('div', 'stat', el('div', 'k', el('span', '', k), tag(kind)), el('div', 'v', value), el('div', 'n', note), ...extra);
   const inOut = el('span', '', num(t.input_tokens.value), el('small', '', ' in / '), num(t.output_tokens.value), el('small', '', ' out'));
   const change = wk && wk.change_pct != null ? el('div', 'd', `${wk.change_pct > 0 ? '+' : ''}${Math.round(wk.change_pct)}% vs the previous ${state.days} days`) : null;
   SECTIONS.head.replaceChildren(
     stat('Calls', 'm', num(t.calls, { full: true }), `successful model calls, last ${state.days} days`),
-    stat('Tokens', 'm', inOut, unk(Math.max(t.input_tokens.unknown_rows, t.output_tokens.unknown_rows))),
+    stat('Input / output tokens', 'm', inOut, unk(Math.max(t.input_tokens.unknown_rows, t.output_tokens.unknown_rows))),
     stat('Cache-read share', 'm', num(t.cache_read_share, { pct: true }), 'of input tokens were served from the provider cache'),
-    stat('Weighted units', 'e', num(t.weighted), 'proxy, not billing' + (t.weighted_unknown_rows ? `; ${exact(t.weighted_unknown_rows)} calls with unknown usage excluded` : ''), change),
+    stat('Relative usage', 'e', el('span', '', num(t.weighted), el('small', '', ' weighted units')),
+      'an estimate for comparing usage, not a bill' + (t.weighted_unknown_rows ? `; ${exact(t.weighted_unknown_rows)} calls with unknown usage excluded` : ''),
+      change, disclose('How is this calculated?', el('p', 'hint', weightsText(models)))),
   );
   SECTIONS.head.removeAttribute('aria-busy');
+  // "where is it coming from", answered above the fold; the full split is in the usage section below
+  const by = (wk && wk.by_profile) || [], m0 = models.models[0];
+  const parts = [];
+  if (!state.source && by.length) parts.push(`Leading agent: ${label(by[0][0])} (${Math.round(by[0][1])}%)`);
+  if (m0) parts.push(`leading model: ${m0.model}${m0.share_pct == null ? '' : ` (${Math.round(m0.share_pct)}%)`}`);
+  const line = document.getElementById('lead-line');
+  line.textContent = parts.length ? parts.join(' \u00b7 ').replace(/^l/, 'L') + ' of relative usage.' : '';
 }
 
-function renderUsage(models, overview) {
-  const sec = SECTIONS.usage;
-  document.getElementById('usage-meta').textContent = `last ${state.days} days`;
-  const nodes = [];
-  const by = overview && overview.week && overview.week.by_profile;
-  if (by && by.length) {
-    nodes.push(el('p', 'sub', 'By agent (share of weighted units)'));
-    nodes.push(el('ul', 'agents', ...by.map(([name, pct]) => {
-      const li = el('li', '', el('span', 'nm', label(name)), share(pct).firstChild, Object.assign(el('span', 'num'), { textContent: pct + '%' }));
-      li.firstChild.title = label(name);
-      return li;
-    })));
-  }
-  if (!models.models.length) { nodes.push(stateBox('No calls in this window', 'Widen the day range, or import usage:', GET_DATA)); return settle(sec, ...nodes); }
-  const head = el('tr', '', ...['Model', 'Calls', 'Input', 'Output', 'Cache read', 'Weighted', 'Share'].map((h, i) => {
-    const th = el('th', i === 2 || i === 3 || i === 6 ? 'opt' : '', h); th.scope = 'col'; return th;
+function bars(items) {
+  return el('ul', 'agents', ...items.map(([name, pct, title]) => {
+    const li = el('li', '', el('span', 'nm', name), share(pct ?? 0).firstChild, pct == null ? num(null) : Object.assign(el('span', 'num'), { textContent: Math.round(pct) + '%' }));
+    li.firstChild.title = title || name;
+    return li;
   }));
+}
+function modelTable(models) {
+  const head = el('tr', '', ...['Model', 'Calls', 'Input', 'Output', 'Cache read', 'Weighted units', 'Share'].map((h) => Object.assign(el('th', ''), { textContent: h, scope: 'col' })));
   const rows = models.models.map((m) => {
-    const tr = el('tr', '', el('td', 't', m.model), el('td', '', num(m.calls, { full: true })), el('td', 'opt', num(m.input_tokens)), el('td', 'opt', num(m.output_tokens)),
-      el('td', '', num(m.cache_read_share, { pct: true })), el('td', '', num(m.weighted)), el('td', 'opt', m.share_pct == null ? num(null) : share(m.share_pct)));
+    const tr = el('tr', '', el('td', 't', m.model), el('td', '', num(m.calls, { full: true })), el('td', '', num(m.input_tokens)), el('td', '', num(m.output_tokens)),
+      el('td', '', num(m.cache_read_share, { pct: true })), el('td', '', num(m.weighted)), el('td', '', m.share_pct == null ? num(null) : share(m.share_pct)));
     tr.firstChild.title = m.model;
     return tr;
   });
-  nodes.push(el('p', 'sub', 'By model'));
-  const tbl = el('table', 'tbl', el('thead', '', head), el('tbody', '', ...rows));
-  tbl.append(Object.assign(el('caption'), { className: 'sr', textContent: 'Usage by model' }));
-  nodes.push(el('div', 'tablewrap', tbl));
-  if (models.weighted_unknown_rows) nodes.push(el('p', 'hint', `${exact(models.weighted_unknown_rows)} calls have unknown usage: they count as calls but add nothing to token or weighted totals.`));
+  const tbl = el('table', 'tbl', el('caption', 'sr', 'Usage by model'), el('thead', '', head), el('tbody', '', ...rows));
+  return el('div', 'tablewrap', tbl);
+}
+const TOP = 5;
+function renderUsage(models, overview) {
+  const sec = SECTIONS.usage;
+  document.getElementById('usage-meta').textContent = `share of weighted units \u00b7 last ${state.days} days`;
+  const nodes = [];
+  const by = (overview && overview.week && overview.week.by_profile) || [];
+  if (by.length > 1 || (by.length === 1 && !state.source)) {
+    nodes.push(el('p', 'sub', 'Agents'));
+    nodes.push(bars(by.slice(0, TOP).map(([name, pct]) => [label(name), pct])));
+    if (by.length > TOP) nodes.push(el('p', 'hint', `${by.length - TOP} more agent${by.length - TOP === 1 ? '' : 's'} share the remaining ${Math.max(0, 100 - by.slice(0, TOP).reduce((s, [, p]) => s + p, 0)).toFixed(0)}%.`));
+  }
+  if (!models.models.length) { nodes.push(stateBox('No calls in this window', 'Widen the date range, or import usage:', GET_DATA)); return settle(sec, ...nodes); }
+  nodes.push(el('p', 'sub', 'Models'));
+  nodes.push(bars(models.models.slice(0, 3).map((m) => [m.model, m.share_pct])));
+  if (models.models.length > 3) {
+    const rest = models.models.slice(3), pct = rest.reduce((t, m) => t + (m.share_pct || 0), 0);
+    nodes.push(el('p', 'hint', `${rest.length} more model${rest.length === 1 ? '' : 's'} share the remaining ${Math.round(pct)}%.`));
+  }
+  nodes.push(disclose(`View all models (${models.models.length})`, modelTable(models),
+    models.weighted_unknown_rows ? el('p', 'hint', `${exact(models.weighted_unknown_rows)} calls have unknown usage: they count as calls but add nothing to token or weighted totals.`) : null));
   settle(sec, ...nodes);
 }
 
@@ -222,7 +320,7 @@ function renderTrend(d) {
     const max = niceMax(Math.max(1, ...bs.map((b) => b.weighted || 0)));
     const y = (v) => T + plotH - (v / max) * plotH;
     const slot = plotW / bs.length, bw = Math.max(2, Math.min(34, slot * 0.68));
-    const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Weighted units per UTC day over the last ${d.days} days. Days before the ledger started are shown as gaps. Exact values are in the table below.` });
+    const s = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Relative usage (weighted units) per UTC day over the last ${d.days} days. Days before the ledger started are shown as gaps. Exact values are in the table below.` });
     for (const f of [0, 0.5, 1]) {
       s.append(svg('line', { x1: L, x2: W - 4, y1: y(max * f), y2: y(max * f), class: f ? 'grid-l' : 'base' }));
       s.append(svg('text', { x: L - 6, y: y(max * f) + 4, 'text-anchor': 'end' }, f ? compact(max * f) : '0'));
@@ -238,31 +336,14 @@ function renderTrend(d) {
     });
     wrap.replaceChildren(s);
   };
-  settle(sec, wrap, el('div', 'key', el('span', '', 'weighted units'), el('span', 'k-part', 'usage unknown'), el('span', 'k-gap', 'before ledger starts (unknown, not 0)')));
+  settle(sec, wrap, el('div', 'key', el('span', '', 'weighted units (relative usage)'), el('span', 'k-part', 'usage unknown'), el('span', 'k-gap', 'before ledger starts (unknown, not 0)')));
   draw();
   const body = bodyOf(sec);
-  const rows = bs.map((b) => el('tr', '', el('td', '', b.day), el('td', '', b.covered ? num(b.calls) : 'no ledger'), el('td', '', b.covered ? num(b.weighted) : num(null)), el('td', 'opt', b.covered ? num(b.cache_read_share, { pct: true }) : num(null))));
-  const tbl = el('table', 'tbl', el('thead', '', el('tr', '', ...['UTC day', 'Calls', 'Weighted', 'Cache read'].map((h, i) => Object.assign(el('th', i === 3 ? 'opt' : ''), { textContent: h, scope: 'col' })))), el('tbody', '', ...rows));
+  const rows = bs.map((b) => el('tr', '', el('td', '', b.day), el('td', '', b.covered ? num(b.calls) : 'no ledger'), el('td', '', b.covered ? num(b.weighted) : num(null)), el('td', '', b.covered ? num(b.cache_read_share, { pct: true }) : num(null))));
+  const tbl = el('table', 'tbl', el('thead', '', el('tr', '', ...['UTC day', 'Calls', 'Weighted units', 'Cache read'].map((h, i) => Object.assign(el('th', ''), { textContent: h, scope: 'col' })))), el('tbody', '', ...rows));
   body.append(el('details', '', el('summary', '', 'Show exact values'), el('div', 'tablewrap', tbl)));
   observe('trend', wrap, draw);
   state.trend = d;
-}
-
-function renderSessions(d) {
-  const sec = SECTIONS.sessions;
-  document.getElementById('sessions-meta').textContent = `top ${d.sessions.length} of ${exact(d.total_sessions)} \u00b7 session = 8-char hash`;
-  if (!d.sessions.length) return settle(sec, stateBox('No sessions in this window', 'Widen the day range, or import usage:', GET_DATA));
-  const cols = [['Session', ''], ['Agent', 'l'], ['Model', 'l opt'], ['Calls', 'opt'], ['Peak prompt', ''], ['Rebuilds', ''], ['Weighted', ''], ['Last call (UTC)', 'opt']];
-  const head = el('tr', '', ...cols.map(([h, c]) => Object.assign(el('th', c), { textContent: h, scope: 'col', title: h === 'Weighted' ? 'Weighted units (proxy, not billing)' : '' })));
-  const rows = d.sessions.map((s) => {
-    const agent = el('td', 't', label(s.profile) + (s.delegated ? ' \u00b7 delegated' : ''));
-    agent.title = agent.textContent;
-    const model = el('td', 't opt', s.model || 'unknown');
-    return el('tr', '', el('td', 'mono', s.session), agent, model, el('td', 'opt', num(s.calls, { full: true })),
-      el('td', '', num(s.peak_prompt_tokens)), el('td', '', num(s.cache_rebuilds)), el('td', '', num(s.weighted)), el('td', 'opt', el('span', 'num', (s.last_call || '').replace('T', ' ').slice(0, 16))));
-  });
-  const tbl = el('table', 'tbl', el('thead', '', head), el('tbody', '', ...rows));
-  settle(sec, el('div', 'tablewrap', tbl), el('p', 'hint', 'Rebuilds are calls that wrote 30K or more cache tokens (measured). Peak prompt is the largest prompt the session sent.'));
 }
 
 function lineChart(bs) {
@@ -291,56 +372,75 @@ function lineChart(bs) {
   return wrap;
 }
 
-function renderContext(ctx, trend) {
-  const sec = SECTIONS.context;
-  const nodes = [];
-  nodes.push(el('p', 'sub', 'Latest context size per Hermes chat (ticks: hand-off soon, now)'));
-  const chats = (ctx && ctx.chats) || [];
-  if (chats.length) {
-    nodes.push(el('div', 'meters', ...chats.map((c) => {
-      const mt = el('div', 'mt');
-      mt.setAttribute('role', 'meter'); mt.setAttribute('aria-valuemin', '0'); mt.setAttribute('aria-valuemax', String(c.cap)); mt.setAttribute('aria-valuenow', String(c.context_tokens));
-      mt.setAttribute('aria-label', `${label(c.profile)} context`);
-      const fill = el('span', c.context_tokens >= ctx.handoff_soon ? 'hot' : '');
-      fill.style.width = Math.min(100, (100 * c.context_tokens) / c.cap) + '%';
-      mt.append(fill);
-      for (const t of [ctx.handoff_soon, ctx.handoff_now]) { const i = el('i'); i.style.left = (100 * t) / c.cap + '%'; i.setAttribute('aria-hidden', 'true'); mt.append(i); }
-      const age = c.age_s == null ? '' : c.age_s < 3600 ? Math.round(c.age_s / 60) + 'm ago' : Math.round(c.age_s / 3600) + 'h ago';
-      return el('div', 'meter', el('span', 'nm', label(c.profile) + (c.main ? ' (main)' : '')), mt,
-        el('span', 'num', `${compact(c.context_tokens)} / ${compact(c.cap)} \u00b7 ${titled(c.status)} \u00b7 ${age}`));
-    })));
-  } else {
-    nodes.push(el('p', 'hint', 'No Hermes chat in this scope. The context meter reads Hermes sessions only; Claude Code and Codex ledgers have no live context size.'));
-  }
-  nodes.push(el('p', 'sub', 'Cache-read share per day (gaps = no data)'));
-  nodes.push(trend && trend.buckets.some((b) => b.covered && b.cache_read_share != null) ? lineChart(trend.buckets) : el('p', 'hint', 'No day in this window reported cache fields.'));
-  settle(sec, ...nodes);
+function sessionTable(d) {
+  const cols = ['Session', 'Agent', 'Model', 'Calls', 'Peak prompt', 'Rebuilds', 'Weighted units', 'Last call (UTC)'];
+  const head = el('tr', '', ...cols.map((h, i) => Object.assign(el('th', i < 3 ? 'l' : ''), { textContent: h, scope: 'col' })));
+  const rows = d.sessions.map((s) => {
+    const agent = el('td', 't', label(s.profile) + (s.delegated ? ' \u00b7 delegated' : ''));
+    agent.title = agent.textContent;
+    const model = el('td', 't', s.model || 'unknown');
+    model.title = model.textContent;
+    return el('tr', '', el('td', 'mono', s.session), agent, model, el('td', '', num(s.calls, { full: true })),
+      el('td', '', num(s.peak_prompt_tokens)), el('td', '', num(s.cache_rebuilds)), el('td', '', num(s.weighted)), el('td', '', el('span', 'num', (s.last_call || '').replace('T', ' ').slice(0, 16))));
+  });
+  return el('div', 'tablewrap', el('table', 'tbl', el('caption', 'sr', 'Heaviest sessions, all fields'), el('thead', '', head), el('tbody', '', ...rows)));
+}
+function renderSessions(d) {
+  const sec = SECTIONS.sessions;
+  document.getElementById('sessions-meta').textContent = `${exact(d.total_sessions)} session${d.total_sessions === 1 ? '' : 's'} \u00b7 last ${state.days} days`;
+  if (!d.sessions.length) return settle(sec, stateBox('No sessions in this window', 'Widen the date range, or import usage:', GET_DATA));
+  const top = el('ol', 'tops', ...d.sessions.slice(0, 3).map((s) => el('li', '',
+    el('span', 'mono', s.session), el('span', 'nm', label(s.profile) + (s.delegated ? ' \u00b7 delegated' : '')),
+    el('span', 'num', compact(s.weighted) == null ? 'usage not reported' : `${compact(s.weighted)} weighted units`),
+    el('span', 'num dim', s.peak_prompt_tokens == null ? '' : `peak prompt ${compact(s.peak_prompt_tokens)}`))));
+  settle(sec, top, disclose(`View session details (top ${d.sessions.length})`, sessionTable(d),
+    el('p', 'hint', 'Session = 8-character hash, never the raw id. Rebuilds are calls that wrote 30K or more cache tokens (measured). Peak prompt is the largest prompt the session sent.')));
 }
 
+function renderContext(trend) {
+  settle(SECTIONS.context, el('p', 'sub', 'Cache-read share per UTC day (gaps = no data)'),
+    trend.buckets.some((b) => b.covered && b.cache_read_share != null) ? lineChart(trend.buckets) : el('p', 'hint', 'No day in this window reported cache fields.'),
+    el('p', 'hint', 'A higher share means more of each prompt was served from the provider cache. Exact values are in the usage chart\u2019s table.'));
+}
+
+// The primary line never says "0 unusual" unless something was actually scored (assessment === 'assessed').
+function anomalyLine(d) {
+  const s = d.summary || {};
+  const as = d.assessment || { days: s.metrics_scored ? 'assessed' : 'insufficient_history',
+    sessions: !s.sessions_considered ? 'nothing_to_assess' : s.sessions_considered - (s.sessions_unscored || 0) > 0 ? 'assessed' : 'insufficient_history' };
+  const n = (k, word) => `${k || 0} unusual ${word}${k === 1 ? '' : 's'}`;
+  if (as.days !== 'assessed' && as.sessions !== 'assessed') return ['Not enough history yet to assess unusual activity', false, null];
+  const done = [], notYet = [];
+  if (as.days === 'assessed') done.push(n(s.days_flagged, 'day')); else notYet.push('days');
+  if (as.sessions === 'assessed') done.push(n(s.sessions_flagged, 'session'));
+  else if (as.sessions === 'insufficient_history') notYet.push('sessions');
+  const sub = [notYet.length ? `Not enough history yet to assess ${notYet.join(' or ')}.` : null,
+    as.sessions === 'nothing_to_assess' ? 'No sessions in this window to assess.' : null].filter(Boolean).join(' ');
+  return [done.join(' \u00b7 '), true, sub || null];
+}
 const FMT = (name, v) => (v == null ? null : /share|rate/.test(name) ? Math.round(v * 100) + '%' : compact(v));
 function renderAnoms(d) {
   const sec = SECTIONS.anoms;
   const s = d.summary || {};
-  const flaggedDays = (d.days || []).flatMap((x) => Object.entries(x.metrics).filter(([, m]) => m.flagged).map(([k, m]) => [x.day, k, m]));
-  const nodes = [];
-  const line = `${s.days_flagged || 0} unusual day${s.days_flagged === 1 ? '' : 's'}, ${s.sessions_flagged || 0} unusual session${s.sessions_flagged === 1 ? '' : 's'}`;
-  nodes.push(el('p', 'sub', line));
+  const [lead, assessed, sub] = anomalyLine(d);
+  const nodes = [el('p', assessed ? 'lead' : 'lead quiet', lead)];
+  if (sub) nodes.push(el('p', 'note', sub));
   const items = [];
-  for (const [dy, k, m] of flaggedDays) {
-    items.push(el('li', '', el('span', 'num', dy), el('span', '', `${titled(k)} ${FMT(k, m.value)} (${m.direction || 'off'}, baseline ${FMT(k, m.baseline_median) ?? 'n/a'})`), el('span', 'why', m.reason || '')));
+  for (const x of d.days || []) {
+    for (const [k, m] of Object.entries(x.metrics)) if (m.flagged) items.push(el('li', '', el('span', 'num', x.day), el('span', '', `${titled(k)} ${FMT(k, m.value)} (${m.direction || 'off'}, baseline ${FMT(k, m.baseline_median) ?? 'n/a'})`), el('span', 'why', m.reason || '')));
   }
   for (const x of d.sessions || []) {
-    for (const [k, m] of Object.entries(x.metrics)) {
-      items.push(el('li', '', el('span', 'num', x.session), el('span', '', `${label(x.profile)} \u00b7 ${titled(k)} ${FMT(k, m.value)} (${m.direction || 'off'}, baseline ${FMT(k, m.baseline_median) ?? 'n/a'})`), el('span', 'why', m.reason || '')));
-    }
+    for (const [k, m] of Object.entries(x.metrics)) items.push(el('li', '', el('span', 'num', x.session), el('span', '', `${label(x.profile)} \u00b7 ${titled(k)} ${FMT(k, m.value)} (${m.direction || 'off'}, baseline ${FMT(k, m.baseline_median) ?? 'n/a'})`), el('span', 'why', m.reason || '')));
   }
-  if (items.length) nodes.push(el('ul', 'list', ...items.slice(0, 8)));
-  else {
-    const ns = s.metrics_not_scored || {};
-    const why = Object.entries(ns).map(([k, v]) => `${v} metric-days: ${k}`).join('; ');
-    nodes.push(el('p', 'hint', s.metrics_scored ? 'Nothing was unusual against the recent baseline.' : `Nothing could be scored yet${why ? ' (' + why + ')' : ''}. A baseline needs at least ${d.min_baseline} covered days; days before the ledger started are not scored.`));
-  }
-  if ((d.notes || []).length) nodes.push(el('p', 'hint', d.notes.slice(0, 3).join(' \u00b7 ')));
+  if (items.length) nodes.push(el('ul', 'list', ...items.slice(0, 5)));
+  else if (assessed) nodes.push(el('p', 'hint', 'Nothing scored was unusual against your recent baseline.'));
+  const ns = Object.entries(s.metrics_not_scored || {}).map(([k, v]) => `${v} metric-days: ${k}`).join('; ');
+  const detail = [el('p', 'hint', `A day is scored only when it has a baseline of at least ${d.min_baseline} covered days; days before the ledger started are not scored. ` +
+    `Scored: ${exact(s.metrics_scored || 0)} metric-days, ${exact((s.sessions_considered || 0) - (s.sessions_unscored || 0))} of ${exact(s.sessions_considered || 0)} sessions.`)];
+  if (ns) detail.push(el('p', 'hint', `Not scored: ${ns}.`));
+  if (items.length > 5) detail.push(el('ul', 'list', ...items.slice(5)));
+  if ((d.notes || []).length) detail.push(el('p', 'hint', d.notes.slice(0, 3).join(' \u00b7 ')));
+  nodes.push(disclose(items.length > 5 ? `Coverage, baseline and ${items.length - 5} more` : 'Coverage and baseline', ...detail));
   settle(sec, ...nodes);
 }
 
@@ -355,12 +455,87 @@ function seg(host, items, current, pick) {
     return b;
   }));
 }
+
+// Agent picker: one choice (the server takes a single source). Active = a call inside the selected date range.
+const picker = { open: false, all: false, nav: false };
+const isActive = (s) => !!s.last_call && Date.now() - Date.parse(s.last_call) <= state.days * 86400e3;
+function pickerItems() {
+  const qv = document.getElementById('agent-q').value.trim().toLowerCase();
+  const sorted = [...state.sources].sort((a, b) => (isActive(b) - isActive(a)) || String(b.last_call || '').localeCompare(String(a.last_call || '')) || a.label.localeCompare(b.label));
+  const active = sorted.filter(isActive);
+  const pool = qv || picker.all ? sorted : sorted.filter((s) => isActive(s) || s.id === state.source);
+  return { list: pool.filter((s) => !qv || s.label.toLowerCase().includes(qv) || s.id.toLowerCase().includes(qv)), active: active.length, total: sorted.length, qv };
+}
+function drawPicker() {
+  const cur = document.getElementById('agent-current');
+  cur.textContent = state.source ? label(state.source) : 'All agents';
+  const { list, active, total, qv } = pickerItems();
+  const ul = document.getElementById('agent-list');
+  const opt = (id, text, note, inactive) => {
+    const inp = Object.assign(document.createElement('input'), { type: 'radio', name: 'agent', value: id, checked: id === state.source });
+    // Arrow keys only move the choice (native radio behaviour); any other activation (pointer, assistive technology,
+    // Enter, Space, Done) applies it. An arrow key fires a click synchronously after its keydown, so the flag set
+    // there and cleared on the next task tells the two apart without relying on click.detail.
+    inp.addEventListener('click', () => { if (!picker.nav) applyPick(id); });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); applyPick(id); } });
+    return el('li', inactive ? 'inactive' : '', el('label', '', inp, el('span', 'ol', text), el('span', 'on', note)));
+  };
+  const items = [];
+  if (!qv) items.push(opt('', 'All agents', `${total} ledger${total === 1 ? '' : 's'}`, false));
+  for (const s of list) items.push(opt(s.id, s.label, isActive(s) ? `${compact(s.calls)} call${s.calls === 1 ? '' : 's'}` : s.calls ? 'no calls in range' : 'no calls recorded', !isActive(s)));
+  ul.replaceChildren(...items);
+  document.getElementById('agent-count').textContent = qv ? `${list.length} match${list.length === 1 ? '' : 'es'}`
+    : `${active} active in the last ${state.days === 1 ? '24 h' : state.days + ' days'}${picker.all ? `, ${total - active} inactive shown` : ''}`;
+  const more = document.getElementById('agent-more');
+  more.hidden = !!qv || active === total;
+  more.textContent = picker.all ? 'Hide inactive agents' : `Show all (${total - active} inactive)`;
+  more.setAttribute('aria-pressed', String(picker.all));
+}
+function applyPick(id) {
+  const changed = id !== state.source;
+  state.source = id;
+  closePicker(true);
+  if (changed) refreshAll();
+}
+function openPicker() {
+  picker.open = true;
+  document.getElementById('agent-panel').hidden = false;
+  document.getElementById('agent-btn').setAttribute('aria-expanded', 'true');
+  drawPicker();
+  // touch screens: focus the current choice, not the search box, so the on-screen keyboard does not cover the list
+  const coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  (coarse && document.querySelector('#agent-list input:checked')) ? document.querySelector('#agent-list input:checked').focus() : document.getElementById('agent-q').focus();
+}
+function closePicker(focus) {
+  picker.open = false;
+  document.getElementById('agent-panel').hidden = true;
+  document.getElementById('agent-btn').setAttribute('aria-expanded', 'false');
+  document.getElementById('agent-q').value = '';
+  if (focus) document.getElementById('agent-btn').focus();
+}
+function wirePicker() {
+  document.getElementById('agent-btn').addEventListener('click', () => (picker.open ? closePicker(false) : openPicker()));
+  document.getElementById('agent-q').addEventListener('input', drawPicker);
+  document.getElementById('agent-list').addEventListener('keydown', (e) => {
+    if (e.key.startsWith('Arrow')) { picker.nav = true; setTimeout(() => { picker.nav = false; }); }
+  });
+  document.getElementById('agent-more').addEventListener('click', () => { picker.all = !picker.all; drawPicker(); });
+  document.getElementById('agent-done').addEventListener('click', () => {
+    const c = document.querySelector('#agent-list input:checked');
+    c ? applyPick(c.value) : closePicker(true);
+  });
+  document.getElementById('agent-q').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); const f = document.querySelector('#agent-list input:checked') || document.querySelector('#agent-list input'); if (f) f.focus(); }
+  });
+  document.getElementById('picker').addEventListener('keydown', (e) => { if (e.key === 'Escape' && picker.open) { e.preventDefault(); closePicker(true); } });
+  document.addEventListener('click', (e) => { if (picker.open && !document.getElementById('picker').contains(e.target)) closePicker(false); });
+}
+
 function drawControls() {
-  const all = [['', 'All agents', 'Every ledger on this machine']];
-  for (const s of state.sources) all.push([s.id, s.label, `${exact(s.calls)} calls recorded`]);
-  seg(document.getElementById('sources'), all, state.source, (v) => { state.source = v; refreshAll(); });
+  drawPicker();
   const dayItems = DAY_CHOICES.includes(state.days) ? DAY_CHOICES : [...DAY_CHOICES, state.days].sort((a, b) => a - b);
-  seg(document.getElementById('days'), dayItems.map((n) => [n, n === 1 ? '24h' : n + 'd']), state.days, (v) => { state.days = +v; refreshAll(); });
+  seg(document.getElementById('days'), dayItems.map((n) => [n, n === 1 ? '24h' : n + 'd', n === 1 ? 'Last 24 hours' : `Last ${n} days`]), state.days, (v) => { state.days = +v; refreshAll(); });
+  document.getElementById('scope-line').textContent = `Showing ${state.source ? label(state.source) : 'all agents'} \u00b7 ${state.days === 1 ? 'last 24 hours' : `last ${state.days} days`}`;
 }
 function syncUrl() {
   const p = new URLSearchParams({ days: state.days });
@@ -378,7 +553,7 @@ function onboarding(reason) {
       el('li', '', el('code', 'cmd', 'tokenscope demo --out ./demo'), el('p', 'hint', ' writes synthetic data, then run tokenscope dashboard --home ./demo.'))),
     el('p', 'hint', 'Hermes Agent records live once the TokenScope plugin is enabled.'));
   document.querySelector('.controls').hidden = true;
-  for (const s of document.querySelectorAll('main > section, main > .grid')) s.hidden = true;
+  for (const s of document.querySelectorAll('main > section, main > .scope')) s.hidden = true;
 }
 
 function refreshAll(hard = false) {
@@ -386,6 +561,7 @@ function refreshAll(hard = false) {
   const ctl = state.ctl = new AbortController();
   oldest = 0;
   document.getElementById('age').textContent = '';
+  document.getElementById('lead-line').textContent = '';  // never leave the previous scope's leader visible
   syncUrl();
   drawControls();
   for (const k of Object.keys(SECTIONS)) busy(SECTIONS[k]);
@@ -399,13 +575,14 @@ function refreshAll(hard = false) {
     return memo.get(key);
   };
   const d = { days: state.days }, t = { days: Math.max(state.days, 7) }, a = { days: Math.max(state.days, 14) };
-  section('head', [['models', d], ['overview', d]], renderHead, 'Headline numbers', get, ctl);
-  section('usage', [['models', d], ['overview', d]], renderUsage, 'Usage', get, ctl);
-  section('trend', [['trend', t]], renderTrend, 'Trend', get, ctl);
-  section('sessions', [['sessions', d]], renderSessions, 'Sessions', get, ctl);
-  section('context', [['context'], ['trend', t]], renderContext, 'Context', get, ctl);
-  section('anoms', [['anomalies', a]], renderAnoms, 'Anomalies', get, ctl);
+  section('ctx', [['context']], renderCtx, 'Context status', get, ctl);
   section('look', [['optimise', d], ['recommendations', d]], (o, r) => renderLook(o, r || {}), 'Findings', get, ctl);
+  section('head', [['models', d], ['overview', d]], renderHead, 'Overview', get, ctl);
+  section('trend', [['trend', t]], renderTrend, 'Trend', get, ctl);
+  section('usage', [['models', d], ['overview', d]], renderUsage, 'Usage', get, ctl);
+  section('sessions', [['sessions', d]], renderSessions, 'Sessions', get, ctl);
+  section('anoms', [['anomalies', a]], renderAnoms, 'Unusual activity', get, ctl);
+  section('context', [['trend', t]], renderContext, 'Cache', get, ctl);
 }
 
 // Fetch the ledger list (hard: bypass the server cache, so a ledger created while the page is open shows up).
@@ -422,8 +599,9 @@ async function loadSources(hard) {
 
 async function start() {
   if (!TOKEN) return onboarding('This page needs the URL that tokenscope dashboard printed');
-  for (const k of Object.keys(SECTIONS)) skeleton(SECTIONS[k], k === 'head' ? 0 : 4);
+  for (const k of Object.keys(SECTIONS)) skeleton(SECTIONS[k], k === 'head' ? 0 : 3);
   state.ctl = new AbortController();
+  wirePicker();
   document.getElementById('refresh').addEventListener('click', async () => { await loadSources(true); refreshAll(true); });
   seg(document.getElementById('days'), DAY_CHOICES.map((n) => [n, n === 1 ? '24h' : n + 'd']), state.days, () => {});
   const res = await loadSources(false);

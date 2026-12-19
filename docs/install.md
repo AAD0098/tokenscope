@@ -4,13 +4,13 @@ TokenScope is one Python package with no runtime dependencies (standard library 
 
 | You use | Install | First report |
 | --- | --- | --- |
-| Claude Code | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.9.0` | `tokenscope ingest claude-code && tokenscope profile` |
+| Claude Code | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.10.0` | `tokenscope ingest claude-code && tokenscope profile` |
 | Hermes Agent | `hermes plugins install bdaly3412/tokenscope --enable`, then restart Hermes | `hermes tokenscope profile` |
-| Anything that emits OpenTelemetry GenAI spans or logs | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.9.0` | `tokenscope ingest otlp FILE` or `tokenscope otlp-receiver` |
-| Your own agent or script | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.9.0` | `tokenscope record events.ndjson` ([sdk.md](sdk.md)) |
-| Just looking | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.9.0` | `tokenscope demo --out ts-demo && tokenscope profile --home ts-demo` |
+| Anything that emits OpenTelemetry GenAI spans or logs | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.10.0` | `tokenscope ingest otlp FILE` or `tokenscope otlp-receiver` |
+| Your own agent or script | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.10.0` | `tokenscope record events.ndjson` ([sdk.md](sdk.md)) |
+| Just looking | `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.10.0` | `tokenscope demo --out ts-demo && tokenscope profile --home ts-demo` |
 
-`pipx install` and `pip install` (in a virtual environment) take the same argument. The Python distribution is named `tokenscope-ai` (`tokenscope` on PyPI is an unrelated project), so that is the name to upgrade or uninstall; the command and the import stay `tokenscope`. Drop `@v0.9.0` to install the latest `main`, or use a full commit SHA to pin exactly.
+`pipx install` and `pip install` (in a virtual environment) take the same argument. The Python distribution is named `tokenscope-ai` (`tokenscope` on PyPI is an unrelated project), so that is the name to upgrade or uninstall; the command and the import stay `tokenscope`. Drop `@v0.10.0` to install the latest `main`, or use a full commit SHA to pin exactly.
 
 ## Check it works
 

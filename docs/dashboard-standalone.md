@@ -27,11 +27,22 @@ The browser is opened on a private redirect file (a `0600` file in a `0700` temp
 
 ## Scope
 
-Standalone mode defaults to **all sources** (the same as the CLI with no `--profile`): the local user owns all local data. The source switcher lists only ledgers that exist: `All agents`, then `Claude Code`, `Codex` (agent ledgers), other SDK agents as `Agent · name`, and `Hermes · <profile>`. `?source=` on any API route narrows to one id from `/api/sources` (`default`, a Hermes profile name, or `agent:<name>`).
+Standalone mode defaults to **all sources** (the same as the CLI with no `--profile`): the local user owns all local data. The **Agents** picker in the header (one choice; the API takes one `source`) lists only ledgers that exist: `All agents` first, then agents with a call inside the selected date range, most recent first. Agents with no call in the range sit behind **Show all**; typing in the search box searches every ledger. Escape closes the picker; Down moves from the search box to the list. The active scope is repeated under the header ("Showing all agents · last 7 days"). `?source=` on any API route narrows to one id from `/api/sources` (`default`, a Hermes profile name, or `agent:<name>`).
+
+## Layout
+
+The page reads top to bottom, most urgent first:
+
+1. **Attention**: *context status* (a hand-off warning only for a live chat at or past a threshold, always with when it was measured; idle chats are shown as old readings, never as warnings; per-agent meters and thresholds behind a disclosure) and the *top three findings*. Each finding is a plain-English headline, one observation sentence with the engine's own number and qualifier ("up to", "about"), its evidence level ("Observed in your data", "Inferred: the cause is not verified") and a suggestion. The rule, evidence, possible cause, other explanations, trade-offs, how to check it worked and its limits are behind **Why am I seeing this?**. Cards follow the engine's order (evidence, then actionability, then breadth); sizes are not compared between cards.
+2. **Overview**: calls, input / output tokens, cache-read share and **relative usage** (weighted units), with the weighting formula behind **How is this calculated?**, and one line naming the leading agent and model.
+3. **Usage and where it comes from**: the daily trend (exact values behind **Show exact values**), the top agents and models (every model column behind **View all models**) and the three heaviest sessions (every column, including peak prompt, rebuilds and last call, behind **View session details**).
+4. **Advanced details**: unusual activity (the primary line says "Not enough history yet to assess unusual activity" until something could be scored, so a zero is only shown when an assessment happened; baseline and coverage behind a disclosure) and the cache-read share per day.
+
+Every disclosure is a native `<details>` element, so it opens with Enter or Space and is announced as expanded or collapsed.
 
 ## API
 
-All routes are `GET /api/<route>?days=&source=` with the token header. Payloads are the ones in [dashboard-v2-api.md](dashboard-v2-api.md) (`overview models sessions trend anomalies tools waste optimise recommendations context windows`), plus `status` and `scope: {source, label}`. `models` additionally carries `totals` (the headline sums). `refresh=1` bypasses the cache.
+All routes are `GET /api/<route>?days=&source=` with the token header. Payloads are the ones in [dashboard-v2-api.md](dashboard-v2-api.md) (`overview models sessions trend anomalies tools waste optimise recommendations context windows`), plus `status` and `scope: {source, label}`. `models` additionally carries `totals` (the headline sums) and `weights` (the default weighting, for the formula). Additive fields for the page: `anomalies.assessment` (`days` and `sessions`: `assessed`, `insufficient_history` or `nothing_to_assess`), `context.attention` (the chat a hand-off warning is about, or null) and `context.chats[].measured_at` (UTC), and per finding in `optimise` a `plain` card (`headline`, `observation`, `evidence`, `measured`) plus `reason`, `tradeoffs`, `cause` and `alternatives`; `optimise.order` says how cards are ordered. `refresh=1` bypasses the cache.
 
 `/api/sources` returns `{status, sources: [{id, kind: "hermes-profile"|"agent", label, calls, first_call, last_call}]}`: counts and UTC times only.
 

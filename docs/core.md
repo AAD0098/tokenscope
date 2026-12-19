@@ -19,7 +19,7 @@ Confirm the Hermes invocation targets that same profile before enabling. Restart
 
 Review the [per-profile storage settings](ledger-pilot.md) before starting. The defaults are a 64 MiB admission budget and a seven-day replay window. Leave `TOKENSCOPE_CONTEXT_FIXTURE_PORT` unset for normal observation; the loopback harness opts in only inside its disposable child.
 
-For the reporting CLI, use `hermes tokenscope <command>` once the plugin is installed, `python -m tokenscope` from a checkout, or `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.9.0` (Python 3.11+, the same floor as Hermes; no runtime dependencies). `--db` overrides discovery and comes before the command.
+For the reporting CLI, use `hermes tokenscope <command>` once the plugin is installed, `python -m tokenscope` from a checkout, or `uv tool install git+https://github.com/bdaly3412/tokenscope@v0.10.0` (Python 3.11+, the same floor as Hermes; no runtime dependencies). `--db` overrides discovery and comes before the command.
 
 ```bash
 tokenscope stats

@@ -4,7 +4,7 @@ TokenScope is a local-first profiler for AI-agent token usage. This plugin keeps
 
 ## Requirements
 
-The plugin does not bundle the profiler. Install the `tokenscope` CLI from PyPI (the distribution is `tokenscope-ai`) with `uv tool install tokenscope-ai` or `pipx install tokenscope-ai`. You need a release that ships `tokenscope hook` (the one after 0.9.0). Without the CLI the hooks do nothing and never fail.
+The plugin does not bundle the profiler. Install the `tokenscope` CLI from PyPI (the distribution is `tokenscope-ai`) with `uv tool install tokenscope-ai` or `pipx install tokenscope-ai`. You need a release that ships `tokenscope hook`: 0.10.0 or later. Without the CLI the hooks do nothing and never fail.
 
 ## Install
 

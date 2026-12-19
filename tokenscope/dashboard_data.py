@@ -4,7 +4,7 @@ replies, arguments or raw session IDs). Weighted units are proxy, not billing; n
 import time
 
 from . import attrib, breakdown, sources, summary
-from .diagnose import LABEL
+from .diagnose import DEFAULT_WEIGHTS, LABEL
 
 MAX_RECS = 5
 TOP_SESSIONS = 10
@@ -57,7 +57,8 @@ def _breakdown(home, only, days, now, pad=0):
 
 def models(home, only=None, days=7, now=None):
     rows, meta, mult, now = _breakdown(home, only, days, now)
-    return dict(breakdown.models_report(rows, meta, mult), days=days)
+    # `weights`: how weighted units are formed, so the page can explain the metric without hard-coding it
+    return dict(breakdown.models_report(rows, meta, mult), days=days, weights=dict(DEFAULT_WEIGHTS), model_multipliers=bool(mult))
 
 
 def sessions(home, only=None, days=7, now=None):
@@ -73,7 +74,17 @@ def trend(home, only=None, days=14, now=None):
 def anomalies_report(home, only=None, days=28, now=None):
     from . import anomalies
     rows, meta, mult, now = _breakdown(home, only, days, now, pad=anomalies.BASELINE_DAYS + 2)
-    return anomalies.report(rows, meta, now, days, mult, covered_from=sources.ledger_start(home, _only(only)))
+    out = anomalies.report(rows, meta, now, days, mult, covered_from=sources.ledger_start(home, _only(only)))
+    return dict(out, assessment=assessment(out['summary']))
+
+
+def assessment(s):
+    """Whether days and sessions were actually scored, so a page can say "not enough history" instead of "0 unusual".
+    Each part: 'assessed' (at least one value had a baseline), 'insufficient_history' (values exist, none could be
+    scored) or 'nothing_to_assess' (no sessions in the recent window). A zero count is only meaningful when 'assessed'."""
+    scored_sessions = s['sessions_considered'] - s['sessions_unscored']
+    return dict(days='assessed' if s['metrics_scored'] else 'insufficient_history',
+                sessions='nothing_to_assess' if not s['sessions_considered'] else 'assessed' if scored_sessions else 'insufficient_history')
 
 
 def tools(home, only=None, days=7, now=None):
@@ -100,11 +111,25 @@ def context(home, only=None, now=None):
     """Latest chat of each profile (fresh first, `default` = the hub chat pinned first; idle chats last; top 3).
     Top-level fields mirror chats[0]; an idle chat reports status 'idle'. The cap, hand-off thresholds and idle limit
     come from summary, so the page never hard-codes them. Not cached by the route: age moves with the clock."""
-    chats = summary.context_chats(home, _only(only), now)
+    chats = [dict(c, measured_at=_iso(c['started_at'])) for c in summary.context_chats(home, _only(only), now)]
     first = chats[0] if chats else dict(status='unknown', context_tokens=None, pct=None, session=None, profile=None)
     lim = summary.limits(home)
     return dict(cap=lim['cap'], handoff_soon=lim['soon'], handoff_now=lim['now'], stale_s=summary.STALE_S, chats=chats,
-                **{k: first[k] for k in ('status', 'context_tokens', 'pct', 'session', 'profile')})
+                attention=attention(chats), **{k: first[k] for k in ('status', 'context_tokens', 'pct', 'session', 'profile')})
+
+
+ATTENTION = ('handoff now', 'handoff soon')
+
+
+def attention(chats):
+    """The chat a hand-off warning is about: the most urgent non-idle chat at or past a hand-off threshold, or None.
+    An idle chat (last call older than summary.STALE_S) is never a warning: its reading is old, not live."""
+    hot = [c for c in chats if c['status'] in ATTENTION]
+    return min(hot, key=lambda c: (ATTENTION.index(c['status']), -c['context_tokens'])) if hot else None
+
+
+def _iso(epoch):
+    return None if epoch is None else time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(epoch))
 
 
 def windows(home, only=None, now=None):
@@ -188,6 +213,81 @@ def recommendations(home, only=None, days=7, now=None, context=True):
     return with_context(out, home, only, now) if context else out
 
 
+ORDER_NOTE = ('Ordered by strength of evidence, then how directly you can act, then how many sessions are affected. '
+              'Sizes are not compared between cards: they measure different things.')
+# Plain-English headlines, by rule (or rule:association / rule:status). The engine's own title stays in `title`.
+PLAIN = {
+    'R01': "A tool's output takes up a lot of context",
+    'R02': 'The same file is read more than once in a session',
+    'R03': 'Context is growing large in some chats',
+    'R04:idle': 'Cache may be rebuilding after idle periods',
+    'R04:context_rewrite': 'Cache may be rebuilding after the prompt shrank',
+    'R04:unexplained': 'The cache is rebuilding without a clear trigger',
+    'R05': 'One model carries most of the usage',
+    'R06': 'Delegated subagents use a large share',
+    'R07': 'Some model calls keep failing',
+    'R08': 'Some days or sessions look unusual',
+    'R09': 'A usage budget is nearly used',
+    'R10': 'Some groups use more per verified success',
+    'R10:collect_evidence': 'Too few recorded outcomes to compare efficiency yet',
+    'R12': 'A compression experiment met its target',
+    'R13': 'Some calls mostly wait for the first output',
+    'R14': 'One project stands out from comparable ones',
+    'R15': 'A repeated tool pattern could be simplified',
+    'R16': 'Usage per verified success changed over time',
+    'R16:collect_evidence': 'Too few verified outcomes to compare efficiency yet',
+}
+# What the observation sentence says the number is, by rule/association (else by impact metric).
+OBSERVED = {
+    'R04:idle': '{v} cache-write tokens followed idle gaps',
+    'R04:context_rewrite': '{v} cache-write tokens followed a shorter prompt (possibly compaction or pruning)',
+    'R04:unexplained': '{v} cache-write tokens were written with no idle gap, model switch or context change',
+    'R13': 'In the largest affected group of comparable calls, the median wait before the first output was {v} s',
+}
+METRIC_WORDS = {
+    'cache_write_tokens': '{v} cache-write tokens', 'weighted_units': '{v} weighted units',
+    'estimated_context_exposure_tokens': '{v} tokens of tool output re-sent as context', 'failed_calls': '{v} failed model calls',
+    'mean_result_est_tokens': '{v} tokens per tool result on average', 'pct_of_configured_limit': '{v}% of a configured budget',
+    'joined_tasks': '{v} recorded outcomes', 'joined_outcomes_in_comparable_strata': '{v} comparable recorded outcomes',
+}
+QUALIFIER = {'upper_bound': 'up to ', 'estimate': 'about ', 'simulated': 'a simulated '}
+EVIDENCE = {'observed': 'Observed in your data', 'experimentally_verified': 'Verified by an experiment',
+            'inferred': 'Inferred: the cause is not verified', 'simulated': 'Simulated, not measured',
+            'insufficient_evidence': 'Not enough evidence yet'}
+
+
+def _compact(v):
+    if isinstance(v, float) and abs(v) < 1000:
+        return f'{v:.2f}'.rstrip('0').rstrip('.')
+    for at, suf in ((1e9, 'B'), (1e6, 'M'), (1e3, 'K')):
+        if abs(v) >= at:
+            x = v / at
+            return f'{x:.0f}{suf}' if abs(x) >= 10 else f'{x:.1f}{suf}'
+    return str(round(v))
+
+
+def plain(f, days):
+    """A finding as {headline, observation, evidence, measured}: short, no cause or savings claimed beyond the engine's
+    evidence level. The observation restates the impact the engine measured (with its qualifier: 'up to', 'about') and
+    the share of the window it is, so a small share is not read as important."""
+    key = f"{f['rule']}:{f['scope'].get('association') or f['status']}"
+    head = PLAIN.get(key) or PLAIN.get(f['rule']) or f['title']
+    i = f['impact']
+    if i.get('value') is None:
+        obs = None
+    else:
+        v = QUALIFIER.get(i['qualifier'], '') + _compact(i['value'])
+        text = (OBSERVED.get(key) or OBSERVED.get(f['rule']) or METRIC_WORDS.get(i['metric'])
+                or f"{i['metric'].replace('_', ' ')}: {{v}}").format(v=v)
+        share = i.get('share_of_window_input', i.get('share_of_window_weighted'))
+        of = 'input tokens' if 'share_of_window_input' in i else 'all weighted units'
+        obs = (f'{text} in the last {days} day{"s" if days != 1 else ""}'
+               + (f' ({max(0.1, round(100 * share, 1)) if share else 0:g}% of {of})' if share is not None else '') + '.')
+    level = f['evidence_level']
+    return dict(headline=head, observation=obs, evidence=EVIDENCE.get(level, level.replace('_', ' ')),
+                measured=level in ('observed', 'experimentally_verified'))
+
+
 def optimise(home, only=None, days=7, now=None):
     """The `tokenscope optimise` findings for the dashboard: the engine's own text and numbers, pre-formatted here so the
     page computes nothing. Scope values are names (tool, profile, model), never paths or session ids."""
@@ -200,8 +300,11 @@ def optimise(home, only=None, days=7, now=None):
         title=f['title'], scope=', '.join(f"{k} {', '.join(v) if isinstance(v, list) else v}" for k, v in f['scope'].items() if k != 'source'),
         impact=op._impact_line(f), action=f['recommendation']['action'], risk=(f['recommendation']['tradeoffs'] or [None])[0],
         verify=f['verification'].get('method', '').replace('_', ' '), limitations=f['limitations'][:2],
-        overlaps_with=f['overlaps_with'], inspect=f['inspect'][0])
-    return dict(days=days, label=LABEL, schema=doc['schema'], conclusion=doc['conclusion'],
+        overlaps_with=f['overlaps_with'], inspect=f['inspect'][0],
+        # additive: a plain-English card (headline, observation, evidence wording) and the detail behind it
+        plain=plain(f, days), reason=f['recommendation']['reason'], tradeoffs=f['recommendation']['tradeoffs'],
+        cause=f['possible_cause'], alternatives=f['alternative_explanations'][:3])
+    return dict(days=days, label=LABEL, schema=doc['schema'], conclusion=doc['conclusion'], order=ORDER_NOTE,
                 coverage=dict(covered_days=c['covered_days'], requested_days=c['requested_days'],
                               retention_limited=c['retention_limited'], outcomes_joined=c['outcomes']['joined']),
                 total=len(doc['findings']), findings=[keep(f) for f in doc['findings'][:MAX_RECS]],
