@@ -56,9 +56,11 @@ requires_hermes: ">=1.0.0"
 version: "0.10.0"
 docs_url: https://github.com/bdaly3412/tokenscope#readme
 readme: true
+image: https://raw.githubusercontent.com/bdaly3412/tokenscope/<sha>/docs/img/banner.png
 screenshots:
-  - https://raw.githubusercontent.com/bdaly3412/tokenscope/<sha>/docs/img/catalog/synthetic-dashboard-overview.png
-  - https://raw.githubusercontent.com/bdaly3412/tokenscope/<sha>/docs/img/catalog/synthetic-dashboard-tool-waste.png
+  - https://raw.githubusercontent.com/bdaly3412/tokenscope/<sha>/docs/img/dashboard-overview.png
+  - https://raw.githubusercontent.com/bdaly3412/tokenscope/<sha>/docs/img/dashboard-finding.png
+  - https://raw.githubusercontent.com/bdaly3412/tokenscope/<sha>/docs/img/dashboard-usage.png
   - https://raw.githubusercontent.com/bdaly3412/tokenscope/<sha>/docs/img/catalog/synthetic-cli-profile.png
 platforms: []
 known_issues:
@@ -76,14 +78,15 @@ capabilities:
   requires_env: []
 ```
 
-## Screenshots
+## Images
 
-All three are in [`docs/img/catalog/`](img/catalog/) and show **synthetic** data from `tokenscope demo`, not anyone's real usage:
+The catalog's `image:` is the card banner (2:1, 1200x600), and `screenshots:` fills the Marketplace gallery (up to six). The README at the pinned commit also renders on the Marketplace page: raw HTML is dropped, so it uses Markdown images with repo-relative paths, which resolve against the pinned commit. Mermaid and `<details>` do not render there either, so the README uses an SVG diagram and no fold-outs. All images show **synthetic** data from `tokenscope demo`, not anyone's real usage:
 
-- `synthetic-dashboard-overview.png` and `synthetic-dashboard-tool-waste.png`: the real Hermes dashboard host with this plugin's backend, run on a `tokenscope demo` home.
-- `synthetic-cli-profile.png`: `tokenscope profile --home demo`, recorded with `scripts/render_terminal_svg.py`.
+- `docs/img/banner.png`: the card image.
+- `docs/img/dashboard-overview.png`, `dashboard-finding.png`, `dashboard-usage.png`: the standalone dashboard (`tokenscope dashboard --home demo --days 14`), captured at 1280 px wide.
+- `docs/img/catalog/synthetic-cli-profile.png`: `tokenscope profile --home demo`, recorded with `scripts/render_terminal_svg.py`.
 
-The Desktop tab shares its data and components with the dashboard tab; it is not shown separately.
+The Desktop tab shares its data and components with the dashboard tab; it is not shown separately. When you bump `sha`, re-pin every `image` and `screenshots` URL to the new commit.
 
 ## Notes for the PR description
 
