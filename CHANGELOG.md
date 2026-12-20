@@ -7,6 +7,7 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 ## [0.10.0] - 2026-12-19
 
 ### Added
+- `schemas/today.json`: a JSON Schema for `tokenscope today --json`, checked against empty and demo output by `tests/test_json_schemas.py`.
 - Claude Code and Codex plugins (`plugins/claude-code`, `plugins/codex`) with self-hosted marketplaces (`.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`): lifecycle hooks that refresh the ledger in the background, and `usage`, `context-waste`, `optimise` and `dashboard` skills. Not submitted to any directory; the Codex plugin has hooks and so is not eligible for OpenAI's public directory. See [docs/plugins.md](docs/plugins.md).
 - `tokenscope hook <claude-code|codex>`: the hooks' entry point. Starts one detached, single-flight, 60 s-debounced `ingest`, always exits 0, never blocks.
 - `tokenscope mcp`: a read-only, stdlib-only MCP server over stdio (spec 2025-06-18) exposing `usage_summary`, `expensive_sessions`, `context_waste`, `recommendations`, `cache_efficiency` and `compare_agents` over every ledger. Aggregates and identifiers only; no prompts, paths or money. See [docs/mcp.md](docs/mcp.md).
