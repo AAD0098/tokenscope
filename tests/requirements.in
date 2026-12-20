@@ -1,5 +1,5 @@
 # Test-only dependencies (TokenScope itself is standard library only). Compiled with hashes to
 # requirements.txt; Dependabot proposes updates. Playwright is optional: browser tests skip without it.
 pytest==9.2.0
-fastapi==0.168.0
+fastapi==0.168.1
 httpx==0.29.0
