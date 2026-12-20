@@ -9,8 +9,10 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 - `tokenscope share`: a sanitised, allowlisted summary (`tokenscope.share.v1`) for issues and independent testing: versions, OS family, per-agent row counts, coverage, capability levels and per-finding rule/status/evidence/share. No paths, identifiers, model, tool or file names, or free text. See [docs/validate.md](docs/validate.md).
 - `scripts/bench_firstrun.py`: a deterministic first-run benchmark on a synthetic home (Claude Code with planted waste, Codex, OpenCode) and the known-answer procedure in [docs/validate.md](docs/validate.md).
 - `optimise --json` `coverage.tool_result_input_tokens`: the denominator of the R01, R02 and R15 shares.
+- `tokenscope experiment report` has a quality guard. It joins recorded outcomes (the outcome store, or `--results`) over the same before/after windows and reports pass rate and weighted units per verified success on each side. The top-level verdict stays `improved` only when the pass rate held (>=10 outcomes each side, 90% Newcombe interval rules out a drop over 10 points). Otherwise it reads `improved (quality unclear|not checked)`; a proven drop gives `rejected (quality regressed)`. The report ends with `NEXT:` steps. `--json` gains `quality` and `next`; `vs_same_length` keeps the cost-only verdict. See [docs/experiments.md](docs/experiments.md).
 
 ### Changed
+- `tokenscope experiment report`'s top-level `verdict` (and the digest's) is now quality-gated: without recorded outcomes a cost improvement reads `improved (quality not checked)` instead of `improved`.
 - `tokenscope optimise` reads tool results from every source by default (`--source all`; was `hermes`). Before, a user without Hermes got no tool-output findings from their Claude Code transcripts unless they knew the flag. `--source hermes` restores the old behaviour.
 - `optimise` capabilities name `codex` and `opencode` separately instead of folding them into `sdk`.
 

@@ -208,7 +208,7 @@ def test_digest_sections_and_fail_soft(tmp_path):
 
 
 def test_improved_downgraded_by_control_and_model_mix(tmp_path):
-    assert rep(build((1000, 0, 1000), (1000, 800, 0)), tmp_path)['verdict'] == 'improved'
+    assert rep(build((1000, 0, 1000), (1000, 800, 0)), tmp_path)['verdict'] == 'improved (quality not checked)'
     moved = rep(build((1000, 0, 1000), (1000, 800, 0), control=((1000, 0, 1000), (1000, 800, 0))), tmp_path)
     assert moved['verdict'] == 'inconclusive (control moved similarly)'
     assert moved['vs_14d_baseline']['verdict'].startswith('inconclusive')
@@ -293,8 +293,8 @@ def test_lower_bound_and_digest_window_cover_long_experiment(tmp_path, monkeypat
     from tokenscope import sources
     now = 1_900_000_000.0
     e = dict(EXP, started_at=now - 20 * DAY, stopped_at=None)
-    assert ex.lower_bound(e, now) == now - 40 * DAY  # same-length before window is older than the 14d baseline
-    assert ex.lower_bound(dict(e, started_at=now - 2 * DAY), now) == now - 2 * DAY - 14 * DAY
+    assert ex.lower_bound(e, now) == now - 42 * DAY  # same-length before window (older than the 14d baseline) + 2d margin
+    assert ex.lower_bound(dict(e, started_at=now - 2 * DAY), now) == now - 2 * DAY - 14 * DAY - 2 * DAY
     spec = importlib.util.spec_from_file_location('digest_script2', Path(__file__).resolve().parents[1] / 'scripts' / 'tokenscope_digest.py')
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -303,7 +303,7 @@ def test_lower_bound_and_digest_window_cover_long_experiment(tmp_path, monkeypat
     real = sources.load_requests
     monkeypatch.setattr(sources, 'load_requests', lambda *a, **k: calls.append(a) or real(*a, **k))
     text = '\n'.join(mod.extra_sections(tmp_path / 'home', tmp_path, None, 7, now))
-    assert len(calls) == 1 and calls[0][2] == now - 40 * DAY  # loaded once, from the experiment's lower bound
+    assert len(calls) == 1 and calls[0][2] == now - 42 * DAY  # loaded once, from the experiment's lower bound
     assert 'association, not proof' in text and 'no control with data' in text and '- e (idle_compact_after_seconds)' in text
 
 
@@ -338,7 +338,8 @@ def test_improved_with_insufficient_control_is_flagged(tmp_path):
     s = EXP['started_at']
     rows += sessions('c', 2, s - DAY + 60, (1000, 0, 1000), 'cb') + sessions('c', 2, s + 60, (1000, 0, 1000), 'ca')  # thin control
     r = rep(rows, tmp_path)
-    assert r['verdict'] == 'improved (control not checked)' and 'control insufficient; not checked' in r['vs_same_length']['note']
+    assert r['verdict'] == 'improved (control not checked; quality not checked)'
+    assert r['vs_same_length']['verdict'] == 'improved (control not checked)' and 'control insufficient; not checked' in r['vs_same_length']['note']
 
 
 def test_config_snapshot_ignores_comment_lines_with_colon(tmp_path):

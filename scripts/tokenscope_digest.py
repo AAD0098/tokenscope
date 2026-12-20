@@ -44,14 +44,15 @@ def extra_sections(home, out, profiles, days, now):
             else:
                 cfg, meta = sources.load_config(home), sources.load_sessions(home)
                 pct = lambda v: f'{100 * v:+.1f}%'
+                tasks, why = experiment.load_outcomes(home)
                 for e in exps:
-                    st = experiment.status(e, rows, meta, cfg.get('multipliers') or {}, home, now)
+                    st = experiment.status(e, rows, meta, cfg.get('multipliers') or {}, home, now, tasks=tasks, outcomes_reason=why)
                     iv = '' if st['rel'] is None else f" {pct(st['rel'])} (90% interval {pct(st['interval_rel'][0])}..{pct(st['interval_rel'][1])})"
                     c = st['control']
                     ctl = ('no control with data' if not c else f"control profile change ({c['profile']}) " +
                            ('n/a' if c['rel'] is None else f"{pct(c['rel'])} (90% {pct(c['interval_rel'][0])}..{pct(c['interval_rel'][1])})"))
                     lines.append(f"- {st['name']} ({st['lever']}): {st['days_elapsed']}d elapsed, verdict {st['verdict']}{iv}, min data {st['min_data']} "
-                                 f"(sessions before/after {st['sessions'][0]}/{st['sessions'][1]}); {ctl}; association, not proof")
+                                 f"(sessions before/after {st['sessions'][0]}/{st['sessions'][1]}); {ctl}; quality {st['quality']}; association, not proof")
         except Exception as error:
             lines += ['', '## Experiments', '', f'unavailable ({type(error).__name__})']
     try:

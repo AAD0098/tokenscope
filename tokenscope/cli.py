@@ -366,8 +366,9 @@ def _experiment(args, parser):
             now = time.time()
             lo = ex.lower_bound(e, now)
             cfg = sources.load_config(home)
+            tasks, why = ex.load_outcomes(home, args.results)
             r = ex.report(e, sources.load_requests(home, None, lo), sources.load_sessions(home),
-                          cfg.get('multipliers') or {}, home, control=args.control, now=now)
+                          cfg.get('multipliers') or {}, home, control=args.control, now=now, tasks=tasks, outcomes_reason=why)
             print(json.dumps(r, indent=2) if args.json else ex.render(r))
     except ValueError as error:
         parser.error(str(error))
@@ -762,6 +763,8 @@ def build_parser():
     x.add_argument('name')
     x.add_argument('--json', action='store_true')
     x.add_argument('--control', help='unaffected profile for the neutral-control check (default: busiest other profile)')
+    x.add_argument('--results', type=Path, action='append',
+                   help='outcome result file for the quality guard (repeatable); default: the outcome store')
     task = commands.add_parser('task', help='inspect or export requests for a task')
     task_commands = task.add_subparsers(dest='action', required=True)
     for action in ('inspect', 'export'):
