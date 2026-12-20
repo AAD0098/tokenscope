@@ -4,6 +4,9 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+### Added
+- `tokenscope ingest opencode`: read-only ingestion of OpenCode v2's local SQLite session database (`opencode.db` and channel databases under its XDG data directory) as agent `opencode`; one row per assistant message, deduplicated on re-runs. See [docs/opencode.md](docs/opencode.md).
+
 ## [0.10.0] - 2026-12-19
 
 ### Added

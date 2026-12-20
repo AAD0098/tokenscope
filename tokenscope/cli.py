@@ -960,6 +960,13 @@ def build_parser():
     cx.add_argument('--full', action='store_true', help='ignore the checkpoint and re-read every file')
     cx.add_argument('--json', action='store_true', help='print the counts and plan windows as JSON')
     cx.add_argument('--home', type=Path, help=home_help)
+    oc = ig.add_parser('opencode', help='OpenCode session database (read-only) as agent opencode')
+    oc.add_argument('--opencode-dir', type=Path,
+                    help='OpenCode data dir or database file (default: $OPENCODE_DATA_DIR, else $XDG_DATA_HOME/opencode, else ~/.local/share/opencode)')
+    oc.add_argument('--since', type=_positive, help='only calls from the last N days (default: everything on disk)')
+    oc.add_argument('--dry-run', action='store_true', help='map and validate only; write nothing')
+    oc.add_argument('--json', action='store_true', help='print the counts as JSON')
+    oc.add_argument('--home', type=Path, help=home_help)
     it = commands.add_parser(
         'init', help='first run: find Claude Code, Codex and Hermes data, ingest it, say what to run next')
     it.add_argument('--claude-dir', type=Path,
@@ -1014,6 +1021,10 @@ def _parse(parser, argv):
 
 
 def _ingest(args):
+    if args.source == 'opencode':
+        from . import opencode
+
+        return opencode.run(args)
     if args.source == 'codex':
         from . import codex
 
