@@ -1,11 +1,9 @@
 """anomalies: labelled deterministic fixtures. Expected findings and abstentions were written down before the code
 change; each case is {day offset k (days before now): input tokens}, scored on yesterday (k=1) with weighted_units.
 HIGH = a flagged high metric on that day; state is the weighted_units state."""
-import datetime
-
 import pytest
 
-from test_anomalies import NOW, add, rep
+from test_anomalies import add, rep
 from tokenscope import anomalies
 
 CYCLE = {k: 10_000 + 100 * (k % 3) for k in range(20, 0, -1)}
@@ -19,7 +17,9 @@ def days(**over):
 
 
 def wk(k):
-    return datetime.datetime.fromtimestamp(NOW - k * 86400, datetime.timezone.utc).weekday()
+    """Weekday (0 = Monday) of the day k days before now, with yesterday (k=1) pinned to a Tuesday: the fixture is a
+    weekday/weekend pattern whose scored day must be a weekday, whatever day the suite runs on."""
+    return (2 - k) % 7
 
 
 # name: (days, kwargs for add-unknown days, expected: None = abstain, else weighted_units state)
