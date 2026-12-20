@@ -108,10 +108,14 @@ def _share(part, whole):
     return round(part / whole, 4) if whole and part is not None else None
 
 
+NAMED_AGENTS = ('claude-code', 'codex', 'opencode')  # ingest adapters reported under their own name; other agents are 'sdk'
+
+
 def _source_of(profile_name):
     if not profile_name.startswith('agent:'):
         return 'hermes'
-    return 'claude-code' if profile_name == profile.CLAUDE_AGENT else 'sdk'
+    name = profile_name[len('agent:'):]
+    return name if name in NAMED_AGENTS else 'sdk'
 
 
 # ---- snapshot ------------------------------------------------------------------------------------------------------
@@ -186,6 +190,9 @@ class Snapshot:
         self.w = {id(r): attrib.weighted_or_none(r, DEFAULT_WEIGHTS, self.mult, self.meta) for r in self.rows}
         known = [r for r in self.rows if usage_known(r)]
         self.input_total = sum(r['input_tokens'] for r in known)
+        # Tool-result shares (R01/R02/R15) are divided by the input of the profiles whose tool results this run read, so
+        # usage from an agent with no tool data here (Codex, OpenCode, OTLP) cannot dilute them below a threshold.
+        self.tool_input_total = sum(r['input_tokens'] for r in known if _reads_tools(self.source, r.get('profile')))
         self.weighted_total = sum(v for v in self.w.values() if v is not None)
         self.by_session = defaultdict(list)
         for r in self.rows:
@@ -305,6 +312,7 @@ def coverage(s):
         cache_unreported_calls=sum(usage_known(r) and (r['cached_input_tokens'] is None or r['cache_write_tokens'] is None)
                                    for r in s.rows),
         failed_calls_recorded=len(s.failed), tool_results=len(s.results), tool_results_source=s.source,
+        tool_result_input_tokens=s.tool_input_total,  # denominator of R01/R02/R15 shares: input of profiles with tool data
         gaps_over_12h=len(gaps), longest_gap_hours=round(max(gaps) / 3600, 1) if gaps else None,
         gap_note='a gap means no call was recorded: idle use and an inactive observer look the same',
         outcomes=dict(tasks=len(s.tasks), joined=len(s.joined), note=s.outcome_note),
@@ -487,6 +495,16 @@ def usage_context(s):
         subscription_quota='not_observable', note=QUOTA_NOTE)
 
 
+def _reads_tools(source, prof):
+    """True when a ledger row's profile has tool results under `source`: Hermes profiles (state.db) for hermes/all, the
+    claude-code agent (transcripts) for claude-code/all. A row with no profile tag (in-memory snapshots) counts."""
+    if prof is None:
+        return True
+    if prof == profile.CLAUDE_AGENT:
+        return source in ('claude-code', 'all')
+    return source in ('hermes', 'all') and not str(prof).startswith('agent:')
+
+
 def _tier_by_share(share):
     return 'investigate' if share is not None and share >= SIGNIFICANT_SHARE else 'observation'
 
@@ -657,7 +675,7 @@ def r01_tool_output(s):
         by[attrib.tool_group(r['tool'])].append(r)
     all_reread = sum(r['chars'] // 4 * r['later_calls'] for r in s.rs)
     reread_of = {t: sum(r['chars'] // 4 * r['later_calls'] for r in rs) for t, rs in by.items()}
-    volume = [t for t, rs in by.items() if len(rs) >= R01_VOLUME_MIN_N and s.input_total and reread_of[t] >= R01_INPUT_SHARE * s.input_total
+    volume = [t for t, rs in by.items() if len(rs) >= R01_VOLUME_MIN_N and s.tool_input_total and reread_of[t] >= R01_INPUT_SHARE * s.tool_input_total
               and sum(r['chars'] // 4 for r in rs) / len(rs) >= R01_MEAN_MIN]
     volume = set(sorted(volume, key=lambda t: (-reread_of[t], t))[:R01_MAX_VOLUME])
     out = []
@@ -670,7 +688,7 @@ def r01_tool_output(s):
         exposure = sum(r['chars'] // 4 * r['later_calls'] for r in focus)
         upper = any(not r['bounded'] for r in focus)
         unref = [r for r in big if r.get('unreferenced')]
-        share = _share(exposure, s.input_total)
+        share = _share(exposure, s.tool_input_total)
         out.append(finding(
             'R01', tool, category='tool_output',
             title=f'Large results from {clean(tool)}' if len(big) >= R01_MIN_BIG else f'{clean(tool)} output is a large share of re-sent context',
@@ -788,7 +806,7 @@ def r02_repeated_reads(s):
         return []
     extra = sum(r['chars'] // 4 for r in same)
     exposure = sum(r['chars'] // 4 * r['later_calls'] for r in same)
-    share = _share(exposure, s.input_total)
+    share = _share(exposure, s.tool_input_total)
     worst = max(sorted(files), key=lambda k: len(groups[k]))  # sorted first: ties resolve the same way every run
     # Exact verification is never possible (content is not stored). The strongest case: enough identical-size repeats with
     # no command-running tool between them. If most could follow a shell command that may have changed the file, the
@@ -1405,7 +1423,7 @@ def r15_tool_candidates(s):
 
 
 def _candidate(s, key, title, rs, exposure, obs, action, lims):
-    share = _share(exposure, s.input_total)
+    share = _share(exposure, s.tool_input_total)
     bounded_all = all(r['bounded'] for r in rs)
     return finding(
         'R15', key, category='tool_candidates', title=title, status='observation', level='inferred',

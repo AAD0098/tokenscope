@@ -12,7 +12,7 @@
 
 > **Observe-only and fully local.** It never changes a response, route or setting, makes no model calls and sends nothing off your computer: no account, API key, telemetry or dependencies. Figures are token counts and *weighted units*, a proxy and **not a bill**. TokenScope makes no dollar or savings claims.
 
-**Works with:** [Hermes Agent](https://hermes-agent.nousresearch.com/docs) (native plugin: live recording, context alert, dashboard and desktop tabs), [Claude Code](docs/claude-code.md), [OpenAI Codex](docs/codex.md) and any agent that emits [OpenTelemetry GenAI spans](docs/otel.md), through the standalone CLI.
+**Works with:** [Hermes Agent](https://hermes-agent.nousresearch.com/docs) (native plugin: live recording, context alert, dashboard and desktop tabs), [Claude Code](docs/claude-code.md), [OpenAI Codex](docs/codex.md), [OpenCode](docs/opencode.md) and any agent that emits [OpenTelemetry GenAI spans](docs/otel.md), through the standalone CLI.
 
 ---
 
@@ -71,7 +71,7 @@ Only Hermes gives you live recording, the context alert, cache-bust analysis and
 
 ```bash
 tokenscope --version
-tokenscope init                     # finds your Claude Code, Codex and Hermes data, ingests it read-only, says what to run next
+tokenscope init                     # finds Claude Code, Codex, OpenCode and Hermes data, ingests it read-only, shows the top finding
 tokenscope today                    # your first report
 tokenscope dashboard                # one local page over every ledger; loopback only, read-only
 ```

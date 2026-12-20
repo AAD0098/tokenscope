@@ -41,6 +41,7 @@
         "cache_unreported_calls": { "type": "integer", "minimum": 0 },
         "failed_calls_recorded": { "type": "integer", "minimum": 0 },
         "tool_results": { "type": "integer", "minimum": 0 },
+        "tool_result_input_tokens": { "type": "integer", "minimum": 0, "description": "Input tokens of the profiles whose tool results this run read (Hermes profiles and/or agent:claude-code, per source): the denominator of R01, R02 and R15 shares, so usage from agents without tool data cannot dilute them." },
         "gaps_over_12h": { "type": "integer", "minimum": 0 },
         "longest_gap_hours": { "type": ["number", "null"] },
         "outcomes": {

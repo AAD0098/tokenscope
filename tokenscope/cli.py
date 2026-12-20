@@ -710,8 +710,9 @@ def build_parser():
     op.add_argument('--profile', action='append', help='only these profiles (default: all)')
     op.add_argument('--project', metavar='NAME', help='only this project (a directory base name, as `tokenscope projects` lists it); '
                                                        'work whose project is not recorded is reported as unallocated, never assigned')
-    op.add_argument('--source', choices=('hermes', 'claude-code', 'all'), default='hermes',
-                    help='tool results from Hermes state.db (default), Claude Code transcripts, or both')
+    op.add_argument('--source', choices=('hermes', 'claude-code', 'all'), default='all',
+                    help='tool results from Hermes state.db, Claude Code transcripts, or both (default: all; a source '
+                         'that is not installed adds nothing)')
     op.add_argument('--claude-dir', type=Path, help='Claude Code transcripts (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
     op.add_argument('--home', type=Path, help='Hermes home (default: HERMES_HOME root, else %%LOCALAPPDATA%%/hermes or ~/.hermes)')
     dm = commands.add_parser('demo', help='write a deterministic, clearly synthetic Hermes home (for screenshots, docs, tests)')
@@ -968,15 +969,21 @@ def build_parser():
     oc.add_argument('--json', action='store_true', help='print the counts as JSON')
     oc.add_argument('--home', type=Path, help=home_help)
     it = commands.add_parser(
-        'init', help='first run: find Claude Code, Codex and Hermes data, ingest it, say what to run next')
+        'init', help='first run: find Claude Code, Codex, OpenCode and Hermes data, ingest it, show the top finding')
     it.add_argument('--claude-dir', type=Path,
                     help='transcripts dir (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
     it.add_argument('--codex-dir', type=Path, help='Codex home (default: $CODEX_HOME, else ~/.codex)')
+    it.add_argument('--opencode-dir', type=Path, help='OpenCode data dir or database (default: $OPENCODE_DATA_DIR, '
+                                                     'else $XDG_DATA_HOME/opencode, else ~/.local/share/opencode)')
     it.add_argument('--since', type=_positive,
                     help='only ingest calls from the last N days (default: everything on disk)')
     it.add_argument('--dry-run', action='store_true', help='detect and report only; write nothing')
     it.add_argument('--json', action='store_true', help='print one tokenscope.init.v1 JSON object')
     it.add_argument('--home', type=Path, help=home_help)
+    sh = commands.add_parser('share', help='a sanitised summary safe to paste into an issue: counts and rule outcomes, no names or paths')
+    sh.add_argument('--days', type=_positive, default=7, help='window, as for optimise (default 7)')
+    sh.add_argument('--claude-dir', type=Path, help='Claude Code transcripts (default: $CLAUDE_CONFIG_DIR/projects, else ~/.claude/projects)')
+    sh.add_argument('--home', type=Path, help=home_help)
     hk = commands.add_parser('hook', help='agent plugin entry: start one background ingest and return (always exits 0)')
     hk.add_argument('agent', choices=('claude-code', 'codex'))
     hk.add_argument('--event', help='hook event name, only for the one-line error log')
@@ -1090,6 +1097,10 @@ def main(argv=None, *, ingest_timeout=10.0):
         from . import init
 
         return init.run(args)
+    if args.command == 'share':
+        from . import share
+
+        return share.run(args)
     if args.command == 'dashboard':
         from . import webdash
 

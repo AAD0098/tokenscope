@@ -201,15 +201,17 @@ The observer keeps 7 days by default (`TOKENSCOPE_RETENTION_SECONDS`). `--days 3
 
 `capabilities` is computed from the data in the window, not from a static table:
 
-| Capability | Hermes | Claude Code (ingested) | SDK / OTLP |
-| --- | --- | --- | --- |
-| Token usage | per call | per response | per event, if sent |
-| Cache accounting | route-dependent (`partial` when some routes omit it) | where the transcript records it | if sent |
-| Tool attribution | state.db tool results | transcripts, with `--source claude-code` / `all` | unavailable |
-| Delegation | state.db parent sessions | unavailable | unavailable |
-| Failed calls | observer hook (`api_request_error`) | unavailable | unavailable |
-| Verified outcomes | only when recorded (`tokenscope outcome`, `eval`) | same | same |
-| Provider billing | not established | not established | not established |
+| Capability | Hermes | Claude Code (ingested) | Codex / OpenCode (ingested) | SDK / OTLP |
+| --- | --- | --- | --- | --- |
+| Token usage | per call | per response | per response / per assistant message | per event, if sent |
+| Cache accounting | route-dependent (`partial` when some routes omit it) | where the transcript records it | where the session records it | if sent |
+| Tool attribution | state.db tool results | transcripts (`--source claude-code` / `all`, the default) | unavailable | unavailable |
+| Delegation | state.db parent sessions | unavailable | unavailable | unavailable |
+| Failed calls | observer hook (`api_request_error`) | unavailable | unavailable | unavailable |
+| Verified outcomes | only when recorded (`tokenscope outcome`, `eval`) | same | same | same |
+| Provider billing | not established | not established | not established | not established |
+
+Each ingested agent is its own key (`claude-code`, `codex`, `opencode`); any other agent writing through the SDK or OTLP is `sdk`. Tool-result shares (R01, R02, R15) are divided by `coverage.tool_result_input_tokens`, the input of the sources whose tool results were read, so a large Codex or OpenCode window cannot dilute them.
 
 "Unavailable" means this run found none. Rules that need a missing capability return nothing: for example, R06 needs `parent` metadata and R07 needs failed calls. They never infer a value.
 

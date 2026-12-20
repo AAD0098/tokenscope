@@ -5,6 +5,17 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 ## [Unreleased]
 
 ### Added
+- `tokenscope init` now finds and ingests OpenCode (`--opencode-dir`), and ends with the finding `tokenscope optimise` ranks first (top `investigate` / `experiment` / `verified` finding, same wording and evidence level), so a first run ends on something to act on. `--json` gains `first_finding` (`null` on a dry run). A failure in that step is reported by class name and never fails `init`. See [docs/quickstart.md](docs/quickstart.md).
+- `tokenscope share`: a sanitised, allowlisted summary (`tokenscope.share.v1`) for issues and independent testing: versions, OS family, per-agent row counts, coverage, capability levels and per-finding rule/status/evidence/share. No paths, identifiers, model, tool or file names, or free text. See [docs/validate.md](docs/validate.md).
+- `scripts/bench_firstrun.py`: a deterministic first-run benchmark on a synthetic home (Claude Code with planted waste, Codex, OpenCode) and the known-answer procedure in [docs/validate.md](docs/validate.md).
+- `optimise --json` `coverage.tool_result_input_tokens`: the denominator of the R01, R02 and R15 shares.
+
+### Changed
+- `tokenscope optimise` reads tool results from every source by default (`--source all`; was `hermes`). Before, a user without Hermes got no tool-output findings from their Claude Code transcripts unless they knew the flag. `--source hermes` restores the old behaviour.
+- `optimise` capabilities name `codex` and `opencode` separately instead of folding them into `sdk`.
+
+### Fixed
+- R01, R02 and R15 divided tool-result tokens by the input of every agent, including agents whose tool results are never read (Codex, OpenCode, SDK). A large Codex window could push a real Claude Code or Hermes tool-output problem below the 10% threshold, or shrink its reported share. They now divide by the input of the sources whose tool results were read. R04 and R14 (usage-only) are unchanged.
 - `tokenscope ingest opencode`: read-only ingestion of OpenCode v2's local SQLite session database (`opencode.db` and channel databases under its XDG data directory) as agent `opencode`; one row per assistant message, deduplicated on re-runs. See [docs/opencode.md](docs/opencode.md).
 
 ## [0.10.0] - 2026-12-19

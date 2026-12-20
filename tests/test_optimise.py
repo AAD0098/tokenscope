@@ -122,6 +122,32 @@ def test_r01_volume_needs_a_real_share_and_sizeable_results():
     assert f['observation']['mean_result_est_tokens'] == 2_000
 
 
+def test_tool_shares_ignore_usage_from_agents_without_tool_data():
+    # 600K of mid-size output in a 1.56M Hermes window is ~38% (a volume finding); adding 20M of Codex input, whose tool
+    # results are never read, must not dilute that below the threshold or shrink the share it reports.
+    rows = long_session('a', n=12)
+    mid = [result('a', 'execute_code', 8_000, T0 + i, later=10) for i in range(30)]
+    codex = long_session('c', n=150, profile='agent:codex')
+    alone = op.r01_tool_output(snap(rows=rows, results=mid, source='all'))
+    mixed = op.r01_tool_output(snap(rows=rows + codex, results=mid, source='all'))
+    assert len(alone) == len(mixed) == 1
+    assert mixed[0]['impact']['share_of_window_input'] == alone[0]['impact']['share_of_window_input']
+    s = snap(rows=rows + codex, results=mid, source='all')
+    assert s.tool_input_total == sum(r['input_tokens'] for r in rows) < s.input_total
+    # under --source claude-code only agent:claude-code input is the base; under hermes, agent:claude-code is not
+    cc = long_session('k', n=3, profile=op.profile.CLAUDE_AGENT)
+    assert snap(rows=rows + cc, source='claude-code').tool_input_total == sum(r['input_tokens'] for r in cc)
+    assert snap(rows=rows + cc, source='hermes').tool_input_total == sum(r['input_tokens'] for r in rows)
+    # the denominator is published, and the document still matches the schema
+    doc = doc_of(s)
+    assert doc['coverage']['tool_result_input_tokens'] == s.tool_input_total
+    assert errors(doc, SCHEMA) == []
+    # each ingest adapter is reported under its own name; an unknown SDK agent stays 'sdk'
+    oc, bot = long_session('o', n=2, profile='agent:opencode'), long_session('b', n=2, profile='agent:mybot')
+    caps = doc_of(snap(rows=rows + codex + oc + bot, source='all'))['capabilities']
+    assert sorted(caps) == ['codex', 'hermes', 'opencode', 'sdk'] and caps['codex']['tool_attribution'] == 'unavailable'
+
+
 def test_r01_large_but_referenced_result_is_not_called_waste():
     rs = [result('a', 'read_file', 100_000, T0 + i, later=1, bounded=True) for i in range(3)]
     (f,) = op.r01_tool_output(snap(rows=long_session('a'), results=rs))

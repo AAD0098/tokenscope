@@ -6,7 +6,7 @@ from contextlib import closing
 
 import pytest
 
-from tokenscope import claudecode, codex, sdk, sources
+from tokenscope import claudecode, codex, optimise, sdk, sources
 from tokenscope import init as init_mod
 from tokenscope.cli import main
 
@@ -50,7 +50,7 @@ def env(tmp_path, monkeypatch):
     """Every directory points into tmp_path: the real user home is never read."""
     for k in ('HOME', 'USERPROFILE'):
         monkeypatch.setenv(k, str(tmp_path / 'userhome'))
-    for k in ('CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'HERMES_HOME', 'TOKENSCOPE_HOME'):
+    for k in ('CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'HERMES_HOME', 'TOKENSCOPE_HOME', 'OPENCODE_DATA_DIR', 'XDG_DATA_HOME'):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'localappdata'))
     return tmp_path
@@ -58,7 +58,7 @@ def env(tmp_path, monkeypatch):
 
 def init(env, capsys, *extra):
     code = main(['init', '--home', str(env / 'h'), '--claude-dir', str(env / 'claude' / 'projects'),
-                 '--codex-dir', str(env / 'codex'), *extra])
+                 '--codex-dir', str(env / 'codex'), '--opencode-dir', str(env / 'opencode'), *extra])
     return code, capsys.readouterr().out
 
 
@@ -164,7 +164,7 @@ def test_json_shape_and_only_json_on_stdout(env, capsys):
     _, out = init(env, capsys, '--json')
     data = json.loads(out)  # raises if anything else is on stdout
     assert data['schema'] == 'tokenscope.init.v1' and data['dry_run'] is False
-    assert [a['agent'] for a in data['agents']] == ['hermes', 'claude-code', 'codex']
+    assert [a['agent'] for a in data['agents']] == ['hermes', 'claude-code', 'codex', 'opencode']
     keys = {'agent', 'found', 'path', 'calls', 'ingested', 'requests', 'ledgers', 'unreadable', 'error'}
     assert all(set(a) == keys for a in data['agents'])
 
@@ -227,7 +227,7 @@ def test_unresolvable_home_is_reported_on_every_line(env, capsys, monkeypatch):
     monkeypatch.setattr(sources, 'hermes_home', boom)
     assert main(['init']) == 0
     out = capsys.readouterr().out
-    assert out.count('error: RuntimeError') == 3 and 'SECRETMARKER' not in out
+    assert out.count('error: RuntimeError') == 4 and 'SECRETMARKER' not in out
     assert 'could not be read' in out and 'No agent data found' not in out
 
 
@@ -258,3 +258,110 @@ def test_default_dirs_come_from_the_environment(env, capsys, monkeypatch):
     assert data['home'] == str(env / 'th')
     assert (a['claude-code']['path'], a['codex']['path']) == (str(env / 'cfg' / 'projects'), str(env / 'cx'))
     assert (a['claude-code']['requests'], a['codex']['requests']) == (2, 3)
+
+
+OPENCODE_SCHEMA = """CREATE TABLE session_v2 (id text PRIMARY KEY, project_id text NOT NULL, slug text NOT NULL,
+    directory text NOT NULL, version text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL);
+CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL,
+    seq integer NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);
+CREATE TABLE session_part (message_id text NOT NULL, session_id text NOT NULL, ordinal integer NOT NULL,
+    type text NOT NULL, call_id text, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);"""
+
+
+def make_opencode(root, n=4):
+    root.mkdir(parents=True)
+    rows = []
+    for i in range(n):
+        ms = int((T0 + i) * 1000)
+        data = {'time': {'created': ms, 'completed': ms + 500}, 'model': {'providerID': 'p', 'id': 'm'},
+                'tokens': {'input': 10, 'output': 5, 'reasoning': 0, 'cache': {'read': 90, 'write': 0}}}
+        rows.append((f'msg_{i}', 'ses_1', 'assistant', i, ms, ms, json.dumps(data)))
+    with closing(sqlite3.connect(root / 'opencode.db')) as db:
+        db.executescript(OPENCODE_SCHEMA)
+        db.execute("INSERT INTO session_v2 VALUES ('ses_1', 'p', 's', '/d', 'v', 1, 1)")
+        db.executemany('INSERT INTO session_message VALUES (?,?,?,?,?,?,?)', rows)
+        db.commit()
+    return root
+
+
+def test_opencode_is_detected_and_ingested(env, capsys):
+    make_opencode(env / 'opencode')
+    a = agents(init(env, capsys, '--json')[1])
+    assert (a['opencode']['found'], a['opencode']['calls'], a['opencode']['ingested'], a['opencode']['requests']) == \
+        (True, 4, 4, 4)
+    assert count(env / 'h', 'opencode') == 4
+    assert agents(init(env, capsys, '--json')[1])['opencode']['ingested'] == 0  # idempotent, like the others
+    assert 'opencode    found in' in init(env, capsys)[1]
+    assert f" --opencode-dir {init_mod._quote(env / 'opencode')} - run again" in init(env, capsys)[1]
+
+
+def test_opencode_default_dir_comes_from_the_environment(env, capsys, monkeypatch):
+    make_opencode(env / 'xdg' / 'opencode')
+    monkeypatch.setenv('XDG_DATA_HOME', str(env / 'xdg'))
+    assert main(['init', '--home', str(env / 'h'), '--json']) == 0
+    a = {e['agent']: e for e in json.loads(capsys.readouterr().out)['agents']}
+    assert (a['opencode']['path'], a['opencode']['requests']) == (str(env / 'xdg' / 'opencode'), 4)
+
+
+def test_first_finding_is_null_on_a_dry_run_and_when_nothing_is_found(env, capsys):
+    assert json.loads(init(env, capsys, '--json')[1])['first_finding'] is None
+    make_opencode(env / 'opencode')
+    assert json.loads(init(env, capsys, '--dry-run', '--json')[1])['first_finding'] is None
+    assert 'First thing to look at' not in init(env, capsys, '--dry-run')[1]
+
+
+def test_no_actionable_finding_says_so_plainly(env, capsys):
+    make_opencode(env / 'opencode')  # four tiny calls: no rule has enough to act on
+    data = json.loads(init(env, capsys, '--json')[1])
+    assert data['first_finding']['id'] is None
+    out = init(env, capsys)[1]
+    assert init_mod.NO_FINDING in out and 'First thing to look at' not in out
+
+
+def test_finding_failure_never_fails_init(env, capsys, monkeypatch):
+    make_opencode(env / 'opencode')
+
+    def boom(*a, **k):
+        raise RuntimeError('SECRETMARKER')
+
+    monkeypatch.setattr(optimise, 'build', boom)
+    code, out = init(env, capsys)
+    assert code == 0 and 'could not run (RuntimeError)' in out and 'SECRETMARKER' not in out
+    assert count(env / 'h', 'opencode') == 4  # the ingest itself still happened
+
+
+def test_first_finding_is_what_optimise_ranks_first(env, capsys, monkeypatch):
+    make_opencode(env / 'opencode')
+    fake = {'id': 'R01-abc', 'rule': 'R01', 'status': 'investigate', 'evidence_level': 'observed', 'title': 'Large results',
+            'recommendation': {'action': 'Narrow it.'}, 'impact': {'value': 10, 'metric': 'x', 'qualifier': 'observed',
+                                                                    'share_of_window_input': 0.5}, 'inspect': ['tokenscope tools']}
+    obs = dict(fake, id='R08-x', rule='R08', status='observation')
+    seen = {}
+
+    def build(home, **kw):
+        seen.update(kw)
+        return {'findings': [obs, fake, dict(fake, id='R02-y')]}
+
+    monkeypatch.setattr(optimise, 'build', build)
+    f = json.loads(init(env, capsys, '--json')[1])['first_finding']
+    assert seen['source'] == 'all'  # every source, as `tokenscope optimise` now defaults to
+    assert (f['id'], f['status'], f['share_of_window_input'], f['findings']) == ('R01-abc', 'investigate', 0.5, 3)
+    out = init(env, capsys)[1]
+    assert 'First thing to look at  [INVESTIGATE]  R01-abc' in out and '(2 more finding(s))' in out
+    assert out.index('First thing to look at') < out.index('Next')
+
+
+def test_malformed_finding_after_build_never_fails_init(env, capsys, monkeypatch):
+    make_opencode(env / 'opencode')
+    monkeypatch.setattr(optimise, 'build', lambda home, **kw: {'findings': [{'status': 'investigate'}]})
+    code, out = init(env, capsys)
+    assert code == 0 and 'could not run (KeyError)' in out
+
+
+def test_unexpected_value_in_rendering_never_fails_init(env, capsys, monkeypatch):
+    make_opencode(env / 'opencode')
+    bad = {'id': 'R01-x', 'rule': 'R01', 'status': 'investigate', 'evidence_level': 'weird', 'title': 't',
+           'recommendation': {'action': 'a'}, 'impact': {}, 'inspect': []}
+    monkeypatch.setattr(optimise, 'build', lambda home, **kw: {'findings': [bad]})
+    code, out = init(env, capsys)
+    assert code == 0 and 'could not run (KeyError)' in out and 'Next' in out

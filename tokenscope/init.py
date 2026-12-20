@@ -1,9 +1,10 @@
 """First-run onboarding: ``tokenscope init`` (docs/quickstart.md).
 
-Finds which agents have data on this machine (Hermes ledgers, Claude Code transcripts, Codex sessions), ingests the
-last two through the same functions as ``tokenscope ingest claude-code`` / ``codex``, and prints what to run next.
-Invariants: agent files are only read; ``--dry-run`` writes nothing; no network or model call; a failure in one agent
-is reported on its own line and never stops the others (error text is the exception class name only).
+Finds which agents have data on this machine (Hermes ledgers, Claude Code transcripts, Codex sessions, OpenCode
+databases), ingests the last three through the same functions as ``tokenscope ingest <agent>``, then shows the top
+finding ``tokenscope optimise`` would rank first, so the first run ends on something to look at, and what to run next.
+Invariants: agent files are only read; ``--dry-run`` writes nothing and skips the finding; no network or model call; a
+failure in one agent, or in the finding step, is reported and never stops the rest (error text is the class name only).
 """
 
 import json
@@ -12,14 +13,19 @@ from collections import Counter
 from functools import partial
 from pathlib import Path
 
-from . import claudecode, codex, core, sdk, sources
+from . import claudecode, codex, core, opencode, sdk, sources
 
 SCHEMA = 'tokenscope.init.v1'
-NEXT = (('dashboard', 'one local page over every ledger'),
-        ('profile', 'where the context went, repeated reads, costly sessions'),
-        ('optimise', 'what to change, why, and how to check it'))
-NONE_FOUND = ('No agent data found. Use Hermes with the TokenScope plugin, or run Claude Code or Codex, '
+NEXT = (('optimise', 'every finding: what to change, why, and how to check it worked'),
+        ('dashboard', 'one local page over every ledger'),
+        ('profile', 'where the context went, repeated reads, costly sessions'))
+NONE_FOUND = ('No agent data found. Use Hermes with the TokenScope plugin, or run Claude Code, Codex or OpenCode, '
               'then run `tokenscope init` again.')
+ACTIONABLE = ('verified', 'investigate', 'experiment')  # optimise statuses worth leading with; observations are not
+NO_FINDING = ('Nothing strong enough to act on in the last 7 days yet. That is a result, not a failure: '
+              '`tokenscope optimise` lists what was checked and what evidence is missing.')
+FINDING_FAILED = 'The finding step could not run ({}); `tokenscope optimise` shows the same analysis.'
+AGENTS = ('hermes', 'claude-code', 'codex', 'opencode')
 SOME_FAILED = 'Some agent data could not be read: see the error lines above.'
 SHELL_SPECIAL = set('$`"\'&;()|<>*?![]{}~#%^')
 
@@ -75,15 +81,40 @@ def collect(args):
     except Exception as exc:  # noqa: BLE001 - nowhere to read or write: report it on every line
         err = type(exc).__name__
         return {'schema': SCHEMA, 'home': None, 'dry_run': args.dry_run,
-                'agents': [_entry(a, error=err) for a in ('hermes', 'claude-code', 'codex')]}
+                'agents': [_entry(a, error=err) for a in AGENTS], 'first_finding': None}
     agents = (('claude-code', lambda: claudecode.default_dir(args.claude_dir), claudecode.transcripts,
                claudecode.ingest),
               ('codex', lambda: codex.default_dir(args.codex_dir), lambda r: codex.session_files(r, Counter()),
-               codex.ingest))
+               codex.ingest),
+              ('opencode', lambda: opencode.default_dir(args.opencode_dir),
+               lambda r: opencode.databases(r, Counter()), opencode.ingest))
     entries = [_guard('hermes', partial(_hermes, home))]
     for agent, root_of, files_of, ingest in agents:
         entries.append(_guard(agent, partial(_agent, agent, root_of, files_of, ingest, home, args)))
-    return {'schema': SCHEMA, 'home': str(home), 'dry_run': args.dry_run, 'agents': entries}
+    report = {'schema': SCHEMA, 'home': str(home), 'dry_run': args.dry_run, 'agents': entries, 'first_finding': None}
+    if not args.dry_run and any(e['found'] for e in entries):
+        report['first_finding'] = first_finding(home, args)
+    return report
+
+
+def first_finding(home, args):
+    """The top actionable finding of ``tokenscope optimise`` with its defaults (7 days, every source), trimmed to what
+    the first screen needs; ``{'error': class name}`` when the analysis fails, ``{'id': None}`` when nothing qualifies.
+    Read-only: the same rules and evidence levels as optimise, no new claim."""
+    from . import optimise
+
+    try:  # the whole step, not just build(): a malformed finding must not fail an ingest that already succeeded
+        doc = optimise.build(home, source='all', claude_dir=args.claude_dir)
+        f = next((f for f in doc['findings'] if f['status'] in ACTIONABLE), None)
+        if f is None:
+            return {'id': None, 'findings': len(doc['findings'])}
+        imp = f['impact']
+        return {'id': f['id'], 'rule': f['rule'], 'status': f['status'], 'evidence_level': f['evidence_level'],
+                'title': f['title'], 'action': f['recommendation']['action'], 'impact': optimise._impact_line(f),
+                'share_of_window_input': imp.get('share_of_window_input'), 'inspect': list(f['inspect']),
+                'findings': len(doc['findings'])}
+    except Exception as exc:  # noqa: BLE001
+        return {'error': type(exc).__name__}
 
 
 def _n(value):
@@ -121,11 +152,39 @@ def render(report, args):
         return '\n'.join([*lines, '', SOME_FAILED if failed else NONE_FOUND])
     home = f' --home {_quote(args.home)}' if args.home else ''
     dirs = ''.join(f' --{flag} {_quote(value)}' for flag, value in (('claude-dir', args.claude_dir),
-                                                                     ('codex-dir', args.codex_dir)) if value)
+                                                                     ('codex-dir', args.codex_dir),
+                                                                     ('opencode-dir', args.opencode_dir)) if value)
     nxt = [f'tokenscope {c}{home} - {what}' for c, what in NEXT]
     nxt.append(f'tokenscope init{home}{dirs} - run again later to pick up new sessions')
     tail = [SOME_FAILED] if any(e['error'] for e in report['agents']) else []
-    return '\n'.join([*lines, '', 'Next', *(f'  {n}' for n in nxt), *([''] + tail if tail else [])])
+    return '\n'.join([*lines, *_finding_lines(report.get('first_finding'), home), '', 'Next', *(f'  {n}' for n in nxt),
+                      *([''] + tail if tail else [])])
+
+
+def _finding_lines(f, home):
+    try:  # rendering is part of the finding step: an unexpected value must not fail an init that already ingested
+        return _render_finding(f, home)
+    except Exception as exc:  # noqa: BLE001
+        return ['', FINDING_FAILED.format(type(exc).__name__)]
+
+
+def _render_finding(f, home):
+    if f is None:  # dry run: nothing was ingested, so there is nothing new to analyse
+        return []
+    if f.get('error'):
+        return ['', FINDING_FAILED.format(f['error'])]
+    if f['id'] is None:
+        return ['', NO_FINDING]
+    from .optimise import _LEVEL_TEXT, _TIER_TEXT, clean
+
+    out = ['', f"First thing to look at  [{_TIER_TEXT[f['status']]}]  {f['id']}", f"  {clean(f['title'], 120)}"]
+    if f['impact']:
+        out.append(f"  {f['impact']}")
+    out += [f"  Evidence: {_LEVEL_TEXT[f['evidence_level']]}", f"  Action: {clean(f['action'], 300)}"]
+    more = f['findings'] - 1
+    out.append(f'  Details and how to verify a change: tokenscope optimise{home}'
+               + (f' ({more} more finding(s))' if more > 0 else ''))
+    return out
 
 
 def run(args):
