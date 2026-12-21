@@ -168,3 +168,38 @@ def test_today_allows_a_fractional_route_limit(tmp_path):
     assert report["windows"][route]["5h"]["limit"] == 1000.5
     problems = check(SCHEMAS / "today.json", report)
     assert not problems, "\n".join(problems)
+
+
+def test_week_empty_ledger_matches_its_schema(tmp_path):
+    report = run_json(tmp_path, "week")
+    assert report["days"] == 7 and report["calendar"] is False
+    assert report["calls"] == 0 and report["weighted"] == 0
+    problems = check(SCHEMAS / "week.json", report)
+    assert not problems, "\n".join(problems)
+
+
+def test_week_demo_matches_its_schema(tmp_path):
+    home = tmp_path / "home"
+    subprocess.run(
+        [sys.executable, "-m", "tokenscope", "demo", "--out", str(home), "--seed", "7"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    report = run_json(home, "week")
+    assert report["calls"] > 0 and report["by_model"] and report["windows"]
+    problems = check(SCHEMAS / "week.json", report)
+    assert not problems, "\n".join(problems)
+
+
+def test_week_unknown_usage_is_not_zero(tmp_path):
+    home = tmp_path / "home"
+    # A call outside today's rolling window still belongs to this week.
+    write_unknown_usage_call(home, time.time() - 3 * 86400)
+    report = run_json(home, "week")
+    assert report["calls"] == report["unknown_usage_calls"] == 1
+    assert report["weighted"] is None and report["change_pct"] is None
+    problems = check(SCHEMAS / "week.json", report)
+    assert not problems, "\n".join(problems)

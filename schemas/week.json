@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bdaly3412/tokenscope/schemas/week.json",
+  "title": "tokenscope week --json",
+  "description": "Rolling seven days, or the local calendar week so far with --calendar.",
+  "type": "object",
+  "required": [
+    "label", "days", "calendar", "calls", "weighted", "unknown_usage_calls",
+    "prev_unknown_usage_calls", "prev_weighted", "change_pct",
+    "by_model", "by_profile", "by_project",
+    "truncated", "tools", "waste", "top_context", "windows"
+  ],
+  "properties": {
+    "label": { "type": "string" },
+    "days": { "type": "integer", "const": 7 },
+    "calendar": { "type": "boolean" },
+    "calls": { "type": "integer", "minimum": 0 },
+    "weighted": { "type": ["integer", "null"], "minimum": 0,
+      "description": "Zero for no calls, null when every call lacks usage." },
+    "unknown_usage_calls": { "type": "integer", "minimum": 0 },
+    "prev_unknown_usage_calls": { "type": "integer", "minimum": 0 },
+    "prev_weighted": { "type": ["integer", "null"] },
+    "change_pct": { "type": ["integer", "null"] },
+    "by_model": { "$ref": "#/$defs/pairs" },
+    "by_profile": { "$ref": "#/$defs/pairs" },
+    "by_project": { "$ref": "#/$defs/pairs" },
+    "truncated": {
+      "type": "object",
+      "required": ["by_model", "by_profile", "by_project"],
+      "additionalProperties": { "type": "boolean" }
+    },
+    "tools": { "type": "array", "items": { "$ref": "#/$defs/tool" } },
+    "waste": { "type": "array", "items": { "$ref": "#/$defs/waste" } },
+    "top_context": { "type": "number", "minimum": 0 },
+    "windows": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "$ref": "#/$defs/window" }
+      }
+    }
+  },
+  "$defs": {
+    "pairs": {
+      "description": "A breakdown: one [name, value] pair per row, largest first.",
+      "type": "array",
+      "items": {
+        "type": "array",
+        "prefixItems": [{ "type": "string" }, { "type": "number" }],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "tool": {
+      "type": "object",
+      "required": ["tool", "calls", "result_tokens", "reread_tokens", "max_result_tokens", "upper_bound_calls"],
+      "properties": {
+        "tool": { "type": "string" },
+        "calls": { "type": "integer", "minimum": 0 },
+        "result_tokens": { "type": "integer", "minimum": 0 },
+        "reread_tokens": { "type": "integer", "minimum": 0 },
+        "max_result_tokens": { "type": "integer", "minimum": 0 },
+        "upper_bound_calls": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "waste": {
+      "type": "object",
+      "required": ["kind", "count", "tokens", "worst", "fix"],
+      "properties": {
+        "kind": { "type": "string" },
+        "count": { "type": "integer", "minimum": 0 },
+        "tokens": { "type": "integer", "minimum": 0 },
+        "worst": { "type": "string" },
+        "fix": { "type": "string" }
+      }
+    },
+    "metric": {
+      "type": ["number", "string"],
+      "oneOf": [{ "type": "number" }, { "const": "unknown" }]
+    },
+    "window": {
+      "type": "object",
+      "required": ["used", "unknown_usage_calls", "lower_bound", "peak_in_data", "limit", "pct_of_peak", "pct_of_limit", "background_budget_pct"],
+      "properties": {
+        "used": { "type": ["integer", "null"], "minimum": 0 },
+        "unknown_usage_calls": { "type": "integer", "minimum": 0 },
+        "lower_bound": { "type": "boolean" },
+        "peak_in_data": { "type": ["integer", "null"], "minimum": 0 },
+        "limit": { "$ref": "#/$defs/metric" },
+        "pct_of_peak": { "$ref": "#/$defs/metric" },
+        "pct_of_limit": { "$ref": "#/$defs/metric" },
+        "background_budget_pct": { "$ref": "#/$defs/metric" }
+      }
+    }
+  }
+}

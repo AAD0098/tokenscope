@@ -5,6 +5,7 @@ All notable changes to TokenScope. Dates are UTC. Versions follow [Semantic Vers
 ## [Unreleased]
 
 ### Added
+- Publish `schemas/week.json` for `tokenscope week --json`, including calendar weeks and unknown usage.
 - `tokenscope init` now finds and ingests OpenCode (`--opencode-dir`), and ends with the finding `tokenscope optimise` ranks first (top `investigate` / `experiment` / `verified` finding, same wording and evidence level), so a first run ends on something to act on. `--json` gains `first_finding` (`null` on a dry run). A failure in that step is reported by class name and never fails `init`. See [docs/quickstart.md](docs/quickstart.md).
 - `tokenscope share`: a sanitised, allowlisted summary (`tokenscope.share.v1`) for issues and independent testing: versions, OS family, per-agent row counts, coverage, capability levels and per-finding rule/status/evidence/share. No paths, identifiers, model, tool or file names, or free text. See [docs/validate.md](docs/validate.md).
 - `scripts/bench_firstrun.py`: a deterministic first-run benchmark on a synthetic home (Claude Code with planted waste, Codex, OpenCode) and the known-answer procedure in [docs/validate.md](docs/validate.md).
